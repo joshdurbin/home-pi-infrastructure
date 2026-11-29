@@ -32,7 +32,7 @@ spec:
       targetRevision: 33.0.2
     - repoURL: https://victoriametrics.github.io/helm-charts
       chart: victoria-metrics-k8s-stack
-      targetRevision: 0.98.1
+      targetRevision: 0.99.1
       helm:
         releaseName: vmks
         valueFiles:
