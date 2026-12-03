@@ -138,3 +138,5 @@ volumeMounts:
       subPath: service-worker.js
       readOnly: true
 
+# SCALED TO ZERO: data, database and recipe kept. Set to 1 and restore the Ingress and Homepage entry to bring it back.
+replicaCount: 0

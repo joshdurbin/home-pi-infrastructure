@@ -879,6 +879,9 @@ image, publishing results as CRDs rather than needing a UI of its own.
 
 ## Open WebUI
 
+**Scaled to zero** (`replicaCount: 0`, Ingress and Homepage entry commented out); data and database kept. The rest of
+this section describes it when running.
+
 A self-hosted chat UI for LLMs ([open-webui/open-webui](https://github.com/open-webui/open-webui),
 `apps/open-webui/`, namespace `open-webui`). Its only LLM backend is the in-cluster
 [Bifrost](#bifrost) gateway (`http://bifrost.bifrost.svc.cluster.local:8080/v1`), with no inference auth. Provider
@@ -1154,7 +1157,7 @@ hostname shown there):
 | SearXNG | `https://search.<tailnet>.ts.net` |
 | Temporal Web UI | `https://temporal.<tailnet>.ts.net` |
 | Argo CD | `https://argocd.<tailnet>.ts.net` |
-| Open WebUI | `https://chat.<tailnet>.ts.net` |
+| Open WebUI | scaled to zero (Ingress disabled) |
 | WhoDB | `https://whodb.<tailnet>.ts.net` |
 | Bifrost | `https://bifrost.<tailnet>.ts.net` |
 | Flagsmith | scaled to zero (Ingress disabled) |

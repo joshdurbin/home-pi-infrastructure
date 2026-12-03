@@ -159,10 +159,10 @@ configMaps:
                 href: https://temporal.{{ $d }}
                 description: Workflow orchestration
                 icon: mdi-sync-circle
-            - Open WebUI:
-                href: https://chat.{{ $d }}
-                description: LLM chat interface
-                icon: mdi-chat-processing-outline
+            # - Open WebUI:
+            #     href: https://chat.{{ $d }}
+            #     description: LLM chat interface
+            #     icon: mdi-chat-processing-outline
             - WhoDB:
                 href: https://whodb.{{ $d }}
                 description: Postgres, OpenSearch and Redis browser (read-only)
