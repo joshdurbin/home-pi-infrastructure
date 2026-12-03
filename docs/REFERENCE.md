@@ -608,8 +608,7 @@ the poolers; there is no external exposure.
   *different* node in either storage mode, satisfying "one Postgres instance per node" by construction. Where
   they run and what they store on is the one-line **storage mode** switch described next. CNPG elects one instance primary and streams WAL to the other as a replica, and
   automatically promotes the replica on primary failure - the operator's own job, nothing hand-rolled for
-  it. Image: `ghcr.io/cloudnative-pg/postgresql:18.6-standard-trixie@sha256:c7747d8d...` (pinned by digest because CNPG re-pushes the floating `18.6` tag and the Zot cache never rechecks a cached tag; current latest major, confirmed against the real
-  registry, not assumed).
+  it. Image: `ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:642f8994...` (pinned by digest because CNPG re-pushes tags and the Zot cache never rechecks a cached tag).
 - **Storage mode** (`apps/postgres/cluster/kustomization.yaml`): pick exactly one component, one line:
   - `components/longhorn` (default) - volumes use a dedicated `longhorn-postgres` StorageClass (2 Longhorn
     replicas on `rpi-5-1`/`rpi-5-5`, `best-effort` data locality). The instances can run on **any** node and
