@@ -3,7 +3,8 @@
 Home k3s cluster on Raspberry Pis (9 nodes: 5x Pi 5, 3x Pi 4B, 1x Pi 3B+ audio node).
 Ansible bootstraps the cluster and seeds Secrets. Argo CD reconciles workload Applications. Terraform manages the tailnet.
 Start with [README.md](README.md) (setup, make targets); deep per-app detail is in
-[docs/REFERENCE.md](docs/REFERENCE.md). Decisions and their reasons: [docs/adr/](docs/adr/README.md).
+[docs/REFERENCE.md](docs/REFERENCE.md); operator and day-to-day
+procedures are in [docs/OPERATIONS.md](docs/OPERATIONS.md). Decisions and their reasons: [docs/adr/](docs/adr/README.md).
 
 ## Layout
 

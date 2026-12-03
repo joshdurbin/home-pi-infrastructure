@@ -20,4 +20,4 @@ For a review, trace the role, Secret references, pooler and network policy and r
 5. GRANTs beyond ownership are the app's job (migrations/init SQL).
 6. Verify: `kubectl -n postgres get databases.postgresql.cnpg.io,databaseroles.postgresql.cnpg.io` show applied, then check app logs.
 
-Notes: no backups exist, so treat data as replicated-but-not-backed-up. Failover and storage-mode procedures are in `docs/REFERENCE.md#postgres-cloudnativepg`.
+Notes: no backups exist, so treat data as replicated-but-not-backed-up. Failover and storage-mode procedures are in `docs/OPERATIONS.md#postgres-cloudnativepg`.

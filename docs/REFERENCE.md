@@ -1,6 +1,6 @@
 # Reference
 
-Use the [setup guide](../README.md#setup-one-time) for a first deployment and the [ADR index](adr/README.md) for the decisions behind this configuration.
+Day-to-day procedures are in the [operations guide](OPERATIONS.md). Use the [setup guide](../README.md#setup-one-time) for a first deployment and the [ADR index](adr/README.md) for the decisions behind this configuration.
 
 **Table of Contents:**
 - [Hardware Setup](#hardware-setup)
@@ -32,7 +32,6 @@ Use the [setup guide](../README.md#setup-one-time) for a first deployment and th
 - [Snowflake (Tor)](#snowflake-tor)
 - [Audio node and shairport-sync](#audio-node-and-shairport-sync)
 - [Availability and node maintenance](#availability-and-node-maintenance)
-- [Testing failover (Postgres, Redis)](#testing-failover-postgres-redis)
 - [Exposing UIs via Tailscale Operator](#exposing-uis-via-tailscale-operator)
 - [Cluster Configuration](#cluster-configuration)
 - [Troubleshooting](#troubleshooting)
@@ -571,23 +570,8 @@ StatefulSet/Service named `redis-sentinels-sentinel` (`kubectl -n redis get svc`
 **not** `redis-sentinels`. This bit the very first deploy of this feature — Blocky logged
 `sentinel: ... no such host` and silently ran with no cache until the address was corrected.
 
-**Troubleshooting:**
-```bash
-# Cluster health
-kubectl -n redis get pods,pvc,redisreplication,redissentinel
+**Operations and troubleshooting**: [operations guide](OPERATIONS.md#redis).
 
-# Which pod is master right now
-kubectl -n redis get redisreplication blocky-cache
-
-# Does the shared Sentinel monitor all three groups?
-kubectl -n redis exec redis-sentinels-sentinel-0 -- redis-cli -p 26379 sentinel masters | grep -A1 '^name'
-
-# Actual Service names the operator created (don't assume - check)
-kubectl -n redis get svc
-
-# Confirm Blocky actually connected (look for "sentinel: new master=..." not "no such host")
-kubectl -n blocky logs deployment/blocky | grep -i redis
-```
 
 Browse both caches in [WhoDB](#whodb) (pre-connected to each cluster's `-master` Service).
 
@@ -624,19 +608,7 @@ the poolers; there is no external exposure.
   - **Flipping the line does not move a running cluster.** CNPG never migrates an existing PVC to another
     StorageClass; the switch only decides how *new* instances are provisioned. See **Switching Postgres
     storage mode** below.
-- **Switching Postgres storage mode** (e.g. `local` -> `longhorn`), with `kubectl cnpg` installed. The
-  database stays up throughout (one instance at a time), but redundancy is reduced while a replacement
-  instance is rebuilding:
-  1. Flip the component line in `apps/postgres/cluster/kustomization.yaml`, commit, push, let Argo CD sync.
-     Existing pods keep their old PVCs and stay where they are; CNPG may roll them once for the changed spec.
-  2. Replace the **replica** first: find it (`kubectl cnpg status postgres -n postgres`), then delete its PVC
-     and pod: `kubectl -n postgres delete pvc <replica> --wait=false && kubectl -n postgres delete pod
-     <replica>`. CNPG recreates it as a new instance (next serial number) on the new StorageClass and
-     rebuilds it from the primary. Wait until `kubectl cnpg status` shows it streaming and healthy.
-  3. Switch over: `kubectl cnpg promote postgres <new-instance> -n postgres`. Confirm the apps are fine.
-  4. Replace the old primary the same way as step 2 (delete its PVC and pod); wait for the rebuild.
-  5. Done when both instances' PVCs show the new StorageClass: `kubectl -n postgres get pvc`.
-  There is no WAL archive or backup (see below), so confirm both instances are healthy between steps.
+- **Switching storage mode**: [operations guide](OPERATIONS.md#switch-storage-mode).
 - **The two Poolers** (`apps/postgres/manifests/pooler-{rw,ro}.yaml`): PgBouncer, fully managed by
   CloudNativePG's own `Pooler` CRD - config, auth (a dedicated `cnpg_pooler_pgbouncer` role + lookup
   function the operator creates itself), and TLS are all operator-managed, confirmed directly against
@@ -684,20 +656,8 @@ the poolers; there is no external exposure.
   across the two instances - no point-in-time recovery, and losing both at once loses everything. Revisit with CloudNativePG's Barman Cloud plugin (`cnpg/plugin-barman-cloud`) if/when
   object storage exists in this cluster.
 
-**Troubleshooting:**
-```bash
-# Cluster + pooler health
-kubectl -n postgres get cluster,pooler,pods
+**Operations and troubleshooting**: [operations guide](OPERATIONS.md#postgres-cloudnativepg).
 
-# Which pod is currently primary
-kubectl -n postgres get cluster postgres -o jsonpath='{.status.currentPrimary}'
-
-# CNPG's own view of the cluster
-kubectl -n postgres cnpg status postgres   # requires the kubectl-cnpg plugin
-
-# Poolers actually reachable
-kubectl -n postgres get svc postgres-pooler-rw postgres-pooler-ro
-```
 
 ## Local registry (Zot)
 
@@ -914,14 +874,8 @@ image, publishing results as CRDs rather than needing a UI of its own.
   confirmed live, OOMKilled (`exitCode: 137`) repeatedly on first deploy. Reconciling against every pod
   already running in this ~150-pod cluster on first start is a bigger initial spike than steady-state.
 
-**Troubleshooting:**
-```bash
-# Reports across the whole cluster
-kubectl get vulnerabilityreports,configauditreports,exposedsecretreports -A
+**Operations and troubleshooting**: [operations guide](OPERATIONS.md#trivy-operator).
 
-# A specific image's findings
-kubectl get vulnerabilityreport -n <namespace> -l trivy-operator.resource.name=<deployment-name> -o yaml
-```
 
 ## Open WebUI
 
@@ -1160,47 +1114,6 @@ operators. None are on a path that other workloads need to keep running.
   node's IP stops answering.
 - **Not yet verified on the live cluster**: the real write-outage time when the primary's node is drained. Test:
   run a write loop through `postgres-pooler-rw`, drain the primary's node, and measure the gap.
-
-## Testing failover (Postgres, Redis)
-
-Both fail over on their own (CloudNativePG for Postgres, Sentinel for the three Redis caches). These commands trigger
-it on purpose, to rehearse or to check the apps ride through. Do one at a time and confirm health before the next.
-
-**Postgres** (needs the `kubectl cnpg` plugin; the cluster is `postgres` in namespace `postgres`):
-```bash
-kubectl cnpg status postgres -n postgres                  # who is primary, replication state
-
-# Planned switchover: clean, no data loss, the old primary becomes the replica
-kubectl cnpg promote postgres <replica-instance> -n postgres        # e.g. postgres-2
-
-# Crash simulation: kill the primary and let CNPG fail over
-kubectl -n postgres delete pod <primary-instance>                   # add --grace-period=0 --force for a hard kill
-watch kubectl cnpg status postgres -n postgres          # or re-run status until healthy
-```
-Done when `status` shows a healthy primary and a streaming replica again. The `postgres-rw` Service and the
-`postgres-pooler-rw` PgBouncer follow the new primary on their own; apps reconnect without config changes. A failover
-takes a few seconds to tens of seconds (`failoverDelay: 0`); a planned `promote` is quicker.
-
-**Redis** (one shared Sentinel in `redis`; the caches are `blocky-cache` and `searxng-cache`,
-and each Sentinel master group is named after its cache):
-```bash
-NS=redis
-CACHE=blocky-cache                                        # or searxng-cache
-
-# Which pod is master now (the redis-role label is maintained by the operator)
-kubectl -n $NS get pods -l app=$CACHE,redis-role=master
-kubectl -n $NS exec redis-sentinels-sentinel-0 -- redis-cli -p 26379 sentinel get-master-addr-by-name $CACHE
-
-# Ask Sentinel to fail over to the replica
-kubectl -n $NS exec redis-sentinels-sentinel-0 -- redis-cli -p 26379 sentinel failover $CACHE
-
-# Crash simulation instead: delete the master pod
-kubectl -n $NS delete pod $(kubectl -n $NS get pods -l app=$CACHE,redis-role=master -o name | cut -d/ -f2)
-```
-After a few seconds the `redis-role=master` label and `get-master-addr-by-name` point at the other pod. Blocky
-discovers the new master through Sentinel and SearXNG follows the `searxng-cache-master` Service; neither needs a
-change. Check `sentinel master $CACHE` shows `num-slaves 1` once the old master has rejoined as the
-replica.
 
 ## Exposing UIs via Tailscale Operator
 

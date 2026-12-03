@@ -2,7 +2,7 @@
 # default `longhorn` class (apps/longhorn/values.yaml) so Postgres's trade-offs
 # can be tuned without touching every other app's volumes. StorageClass
 # parameters are immutable - to change one, create a new class and migrate
-# instances onto it (see docs/REFERENCE.md, "Switching Postgres storage mode").
+# instances onto it (see docs/OPERATIONS.md, "Switch storage mode").
 #
 # numberOfReplicas: Postgres already keeps 2 copies of the data (primary +
 # streaming replica), so "2" here means 4 copies on disk and double the

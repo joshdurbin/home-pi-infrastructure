@@ -1,6 +1,6 @@
 # Home Pi Infrastructure
 
-This repository runs k3s on Raspberry Pis. Start here for setup. Use the [reference](docs/REFERENCE.md) for workload configuration and troubleshooting, the [ADRs](docs/adr/README.md) for design decisions, and [AGENTS.md](AGENTS.md) for change workflows.
+This repository runs k3s on Raspberry Pis. Start here for setup. Use the [operations guide](docs/OPERATIONS.md) for common tasks, the [reference](docs/REFERENCE.md) for workload configuration and troubleshooting, the [ADRs](docs/adr/README.md) for design decisions, and [AGENTS.md](AGENTS.md) for change workflows.
 
 ## Hardware
 
