@@ -16,6 +16,12 @@ description: Review and update container images and Helm charts in this cluster,
 3. **Trivy.** Reports are in-cluster:
    `kubectl get vulnerabilityreports -A -o json` and filter `summary.criticalCount/highCount`. Prioritise critical, then images
    with fixes available. Findings in an upstream image are fixed only by an upstream release.
+   Trivy only sees packages inside images. Also read published advisories:
+   - GitHub: `https://api.github.com/repos/<owner>/<repo>/security-advisories` (60 requests an hour unauthenticated).
+   - Elsewhere: the Kubernetes official CVE feed, postgresql.org/support/security, tailscale.com/security-bulletins,
+     Grafana release notes.
+   - Compare the **running** version with the pin. A pin can be ahead of the cluster until its Make target is run
+     (Argo CD was, December 2026).
 4. **Risk tiers.**
    - Inspect the workload, PVCs and external databases for each candidate. Check for schema migrations, rollback compatibility and data that must survive an upgrade. Open WebUI keeps Postgres data and files on a PVC. Zot stores locally built images alongside its pull-through cache. For each locally built artifact, verify a recovery or rebuild path.
    - Careful: operators and CRDs (CNPG, redis-operator, opensearch-operator, prometheus CRDs), OpenSearch minor (check cluster green first),

@@ -50,7 +50,10 @@ Vault commands use `ansible-vault encrypt_string`, not `edit`/`view`.
 ## Change workflows
 
 [bump-versions](.agents/skills/bump-versions/SKILL.md) (dependency/image updates + Trivy), [add-app](.agents/skills/add-app/SKILL.md) (new Argo CD app), [upgrade-k3s](.agents/skills/upgrade-k3s/SKILL.md) (rolling k3s upgrade),
-[postgres-database](.agents/skills/postgres-database/SKILL.md) (new database/role on the shared cluster).
+[postgres-database](.agents/skills/postgres-database/SKILL.md) (new database/role on the shared cluster),
+[resize-pvc](.agents/skills/resize-pvc/SKILL.md) (grow a volume),
+[patch-nodes](.agents/skills/patch-nodes/SKILL.md) (OS updates and reboots), [remove-app](.agents/skills/remove-app/SKILL.md),
+[restore-etcd](.agents/skills/restore-etcd/SKILL.md) (untested disaster recovery).
 
 ## Gotchas learned the hard way
 

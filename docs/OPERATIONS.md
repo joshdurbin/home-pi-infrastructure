@@ -230,7 +230,11 @@ UI: `https://longhorn.<tailnet>.ts.net`.
 - **Drain**: allowed while every volume has a second healthy replica. Wait for rebuilds between nodes.
 - **Settings**: `defaultSettings` apply only on first install. Patch the live setting as well as git:
   `kubectl -n longhorn patch settings.longhorn.io <name> --type merge -p '{"value":"<value>"}'`
-- **Grow a StatefulSet volume**: see "Resizing the volume" under [Zot](REFERENCE.md#local-registry-zot).
+- **Grow a volume**: [Resize a volume](#resize-a-volume).
+
+## Resize a volume
+
+Use the [resize-pvc skill](../.agents/skills/resize-pvc/SKILL.md): it covers each operator, plain StatefulSets and verification.
 
 ## Tailscale operator
 
@@ -287,17 +291,11 @@ Argo CD itself and its project are applied by Ansible: `make deploy-argocd`.
 ## Nodes and k3s
 
 - [Node maintenance](REFERENCE.md#node-maintenance): drain, reboot, return.
+- Package updates and rolling reboots: [patch-nodes skill](../.agents/skills/patch-nodes/SKILL.md).
+- Restore etcd from a snapshot: [restore-etcd skill](../.agents/skills/restore-etcd/SKILL.md).
 - [k3s upgrade](../.agents/skills/upgrade-k3s/SKILL.md): `make upgrade-k3s`; server settings: `make reconfigure-k3s`.
 - CoreDNS (after a sinkhole change): `kubectl -n kube-system rollout restart deploy/coredns`.
 
 ## Remove an application
 
-Git removal does not remove data. In order:
-
-1. Delete `apps/<app>/`, its database manifests, OpenSearch user, Ingress, Homepage entry, entries in
-   `group_vars/all/cluster_secrets.yaml`, Vault values and docs. Commit, push, refresh.
-2. Wait until the Application is gone, then remove its AppProject entries and run `make deploy-argocd`.
-3. *(destructive)* Database and role, Temporal namespace, OpenSearch indices, Secrets seeded by Ansible (they are not
-   pruned), the Kubernetes namespace. Logs and metrics expire after 7 days, or delete them as above.
-
-To keep an app but stop it, set its replicas to 0 and comment out its Ingress and Homepage entry.
+Use the [remove-app skill](../.agents/skills/remove-app/SKILL.md): order matters and it deletes data.
