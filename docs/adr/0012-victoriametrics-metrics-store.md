@@ -14,7 +14,7 @@ VictoriaMetrics is the metrics store, run in cluster mode by its operator, with 
 
 - Two `vmstorage` pods with `replicationFactor: 2`, so each holds a full copy. Required anti-affinity puts them on different nodes.
 - Two each of `vmagent`, `vminsert` and `vmselect`. Both agents scrape every target; `dedup.minScrapeInterval: 30s` collapses the duplicates.
-- Each `vmstorage` has its own 10Gi Longhorn volume with two Longhorn replicas. With one, draining the node holding it would be blocked by the last-replica drain policy.
+- Each `vmstorage` has its own 20Gi Longhorn volume (10Gi filled up in December 2026) with two Longhorn replicas. With one, draining the node holding it would be blocked by the last-replica drain policy.
 - `vmstorage` prefers Pi 5 nodes but is not pinned to them.
 
 ## Consequences

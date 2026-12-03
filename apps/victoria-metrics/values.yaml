@@ -332,6 +332,7 @@ vmcluster:
         requests:
           cpu: 50m
           memory: 3Gi
+      # 20Gi: at 10Gi the volumes ran with under 2GiB free and one filled up ("no space left on device").
       # Each vmstorage's data is its own Longhorn volume (default 2 Longhorn
       # replicas, deliberately NOT 1: with 1, draining the storage=true node
       # that holds it would be blocked by Longhorn's last-replica drain policy).
@@ -343,7 +344,7 @@ vmcluster:
               - ReadWriteOnce
             resources:
               requests:
-                storage: 10Gi
+                storage: 20Gi
       affinity:
         # Soft preference only: Pi 5s (8GB) first, but the Pi 4Bs stay eligible
         # so they are still used when the Pi 5s are full or one is drained.
