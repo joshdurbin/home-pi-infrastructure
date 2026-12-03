@@ -1,56 +1,36 @@
 # OpenSearch
 
-This is the cluster's log store and a **shared search cluster**: other apps (e.g. Temporal advanced
-visibility) are meant to use it too. One Vector DaemonSet ships every container's logs plus host journald into
-OpenSearch + OpenSearch Dashboards. Full redundancy: 2 client + 2 data + 2 Dashboards pods (see "Redundancy and
-scaling"). VictoriaLogs, the store before this, is scaled to zero (`apps/victoria-logs/`, config kept).
+The cluster's log store and shared search cluster. Why OpenSearch, the shipper, topology and retention:
+[ADR 0009](../../docs/adr/0009-opensearch-shared-log-and-search-store.md). This file covers how it is put together
+and operated.
 
 **Not Kibana** - Elastic revoked Kibana's OSS license in 2021; OpenSearch forked it into a
 separately-maintained product called OpenSearch Dashboards. Same job, different name.
 
-## Operator, not a plain chart
+## Layout
 
-Managed by the **OpenSearch Kubernetes Operator** (`opensearch-project/opensearch-k8s-operator`), not the
-plain `opensearch`/`opensearch-dashboards` Helm charts an earlier version of this app used directly -
-switched to match how the rest of this repo handles stateful/complex apps (Longhorn, `cloudnative-pg`
-for Postgres, `redis-operator`, `victoria-metrics-operator`), all operator-managed rather than bare
-charts.
+The OpenSearch Kubernetes Operator reconciles the cluster ([ADR 0013](../../docs/adr/0013-prefer-operators.md)).
 
-**Two Argo CD Applications, not one** - `apps/opensearch/application.yaml` (`opensearch-operator`, sync-wave
-1) installs just the operator and its CRDs (`installCRDs: true` by default); `apps/opensearch/cluster/application.yaml`
-(`opensearch`, sync-wave 2) installs Vector plus the custom resources that use those CRDs. Confirmed live
-this split is load-bearing, not stylistic: Argo CD does a discoverability pre-check across an entire
-Application's manifests before syncing anything, which fails on `opensearch.org/v1` if a custom resource
-using it is bundled in the *same* Application as the CRD that would create it - `kubectl get crd` stayed
-empty and every sync attempt failed with `failed to discover server resources for group version
-opensearch.org/v1` until this was split. Sync-waves *within* one Application don't solve it (the
-pre-check runs before wave-based ordering starts); ordering *between* two Applications does, since the
-root app-of-apps won't even create the wave-2 Application until wave-1's is Synced+Healthy.
+Two Argo CD Applications ([ADR 0008](../../docs/adr/0008-sync-waves-and-split-applications.md)): `opensearch-operator`
+(`application.yaml`, wave 1) installs the operator and CRDs; `opensearch` (`cluster/application.yaml`, wave 2) installs
+Vector and the custom resources.
 
 Everything OpenSearch-specific is a custom resource in `apps/opensearch/manifests/`, reconciled by the
 operator:
 
-- **`cluster.yaml`** (`OpenSearchCluster`) - the cluster itself: two node pools (`client`:
-  cluster-manager + coordinating, no PVC; `data`: the only pool with a PVC,
-  `storageClassName: longhorn`), plus a `dashboards` section (Dashboards is part of this same custom
-  resource under the operator, not a separate chart/release).
-- **`ism-policy.yaml`** (`OpenSearchISMPolicy`) - the retention policy, replacing a hand-rolled curl Job
-  an earlier version of this app used.
-- **`index-template.yaml`** (`OpenSearchIndexTemplate`) - `number_of_replicas: 1` for `logs-*` indices,
-  so each shard has a copy on both data nodes.
+- **`cluster.yaml`** (`OpenSearchCluster`) - the `client` and `data` node pools (each with Longhorn PVCs) and Dashboards.
+- **`ism-policy.yaml`** (`OpenSearchISMPolicy`) - log retention.
+- **`index-template.yaml`** (`OpensearchIndexTemplate`) - replica count and mappings for `logs-*`.
+- **`users.yaml`** - per-consumer users, roles and bindings.
 
 All three custom resources were validated against the operator's own bundled CRD schemas
 (`opensearch.org_opensearchclusters.yaml` etc., extracted from the chart) with `jsonschema` before being
 committed - not just guessed from examples.
 
-## Security: mandatory here, unlike everywhere else in this cluster
+**Before the first deploy**, set `opensearch_admin_password` in the Vault
+([setup](../../README.md#setup-one-time)).
 
-Every other UI in this cluster relies on Tailscale as the access boundary rather than in-app auth
-(Grafana's anonymous Admin, Argo CD via tailnet) - deliberately **not** the case here. Confirmed via the
-operator's own forum/docs: there is no equivalent of the plain chart's `DISABLE_SECURITY_PLUGIN=true` for
-an `OpenSearchCluster` - TLS is effectively mandatory on the cluster itself (`security.tls.http.generate`
-/ `security.tls.transport.generate: true` in `cluster.yaml`, operator-generated self-signed certs), and
-the security plugin's own auth comes with it (an `admin`/`password` credential pair, not just certs).
+## Security
 
 - **`opensearch_admin_password`** (Vault, `group_vars/all/main.yaml`) + a fixed `opensearch_admin_username: admin`
   (`group_vars/all/cluster_secrets.yaml`, non-secret) are seeded into an `opensearch-admin-credentials`
@@ -67,18 +47,7 @@ the security plugin's own auth comes with it (an `admin`/`password` credential p
   CA here, and nothing outside the cluster ever talks to `https://opensearch:9200` directly) and
   authenticates with basic auth over that TLS connection.
 
-## Retention: 7d
-
-Enforced by `manifests/ism-policy.yaml`'s `min_index_age: 7d` transition to a `delete` state, at
-daily-index granularity (`logs-%Y.%m.%d` / `logs-host-%Y.%m.%d` - `values-vector.yaml`'s `bulk.index`).
-This is index-boundary granularity, not an exact 7d cutoff - data can live up to ~8d in the worst case.
-
-## Redundancy and scaling
-
-Currently **2 client + 2 data + 2 Dashboards pods, `number_of_replicas: 1`**, each pool on different nodes
-(required anti-affinity; client and data also have PDBs). Four manager-eligible nodes give a 3-voter set that
-survives any one node; every shard has a copy on each data node. About 6Gi of OpenSearch pod memory plus 1Gi for
-Dashboards. All pods are pinned to the Pi 5s (the image can't run on a Pi 4B CPU).
+## Scaling
 
 - **Run lean** (one of each, no redundancy): `replicas: 1` for the pools and Dashboards and
   `number_of_replicas: 0` in `manifests/index-template.yaml`, then once for existing indices
@@ -94,18 +63,24 @@ Dashboards. All pods are pinned to the Pi 5s (the image can't run on a Pi 4B CPU
 
 ## Log shipping
 
-Reuses this cluster's existing Vector DaemonSet rather than introducing a new shipper (Fluent Bit is the
-more common default for k8s→OpenSearch specifically, but Vector's `elasticsearch` sink is
-[documented as fully OpenSearch-compatible](https://vector.dev/docs/reference/configuration/sinks/elasticsearch/),
-and this cluster already runs it). Sourced from Vector's own chart (`https://helm.vector.dev`); two sinks (container
-and host logs) at `https://opensearch:9200` (TLS + basic auth, see above), `bulk.index` for index naming. Memory
-and I/O are bounded on the Pi 4Bs (see the comments in `values-vector.yaml`).
+Vector (chart from `https://helm.vector.dev`) has two sinks, container and host logs, to `https://opensearch:9200`
+with daily `logs-*` / `logs-host-*` indices. Memory and I/O are bounded for the Pi 4Bs (see the comments in
+`values-vector.yaml`).
+
+**Existing indices**: the index template applies to new indices only. Raise older ones once with
+`PUT logs-*,logs-host-*/_settings {"index":{"number_of_replicas":1}}`.
+
+## Metrics
+
+The `prometheus-exporter` plugin (`general.pluginsList` in `cluster.yaml`, version-matched to OpenSearch; changing it
+restarts the nodes) serves `/_prometheus/metrics` on 9200. `manifests/vmservicescrape.yaml` scrapes it over HTTPS with
+the admin Secret. Dashboard: grafana.com 20827.
 
 ## Consumers and their users
 
 Nothing but the operator and Dashboards uses the admin credentials. Each consumer has its own user, role and
-binding in `manifests/users.yaml`, with a password Secret seeded by Ansible (derived from `temporal_db_password`,
-see `group_vars/all/cluster_secrets.yaml`; run `make deploy-secrets` after changing it):
+binding in `manifests/users.yaml`, with a password Secret seeded by Ansible (see
+`group_vars/all/cluster_secrets.yaml`; run `make deploy-secrets` after changing it):
 
 | User | Role | Can do |
 |---|---|---|
@@ -115,22 +90,14 @@ see `group_vars/all/cluster_secrets.yaml`; run `make deploy-secrets` after chang
 To add a consumer: a Secret (here, plus a copy in its namespace), a user/role/binding triple, and an egress rule to
 `opensearch:9200` if its namespace has a NetworkPolicy.
 
-## Temporal integration
-
-Temporal's visibility store is OpenSearch (`apps/temporal/values.yaml`, `datastores.visibility.elasticsearch`,
-`version: v7`, index `temporal_visibility_v1`, TLS without host verification because the cert is self-signed).
-Its schema Job creates the index template and index. The old SQL visibility database (`temporal_visibility` in
-Postgres) is no longer read; **workflow history is unaffected, but visibility records (workflow lists) from before the
-switch are not copied**. Temporal now depends on this cluster's uptime for list/search calls.
-
 ## Resource footprint
 
 About 7Gi of container memory limits: client 2 x 1536Mi + data 2 x 1536Mi + dashboards 2 x 512Mi, plus the operator
-(256Mi); half the OpenSearch part when run lean. Every OpenSearch pod is pinned to a Pi 5 (`pi5=true`): the Amazon
-Linux image can't run on a Pi 4B CPU.
+(256Mi); half the OpenSearch part when run lean.
 
 ## VictoriaLogs is scaled to zero, not removed
 
+To bring it back, restore the replica counts, the Grafana datasource, the Ingress and the sinks.
 `apps/victoria-logs/` sets `replicaCount: 0` on the server and the vlagent and excludes the Grafana datasource
 ConfigMap, so its 5Gi PVCs, config, Ingress/Service (commented) and the `vlogs`/`vlogs_host` Vector sinks (git history)
 remain. Delete the app (and `kubectl -n monitoring delete pvc -l app.kubernetes.io/instance=vls`) to reclaim the space.

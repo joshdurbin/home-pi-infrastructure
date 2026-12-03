@@ -1,6 +1,8 @@
 # Flagsmith (https://github.com/Flagsmith/flagsmith): feature flags and remote config with a
 # web UI, an admin API and a client/SDK API. Replaces GO Feature Flag.
 #
+# SCALED TO ZERO (docs/REFERENCE.md, "Flagsmith"). The database, Secrets and this recipe are kept.
+#
 # Other services reach the SDK API in-cluster at
 #   http://flagsmith-api.flagsmith.svc.cluster.local:8000/api/v1/
 # (ingress to this namespace is open; every SDK request carries an environment key). The UI is
@@ -26,9 +28,7 @@ databaseExternal:
     key: url
 
 api:
-  # One replica of each piece: this is a small cluster and the Pis are already ~75% full.
-  # Flip replicacount to 2 (with anti-affinity) if SDK traffic ever needs to survive a drain.
-  replicacount: 1
+  replicacount: 0
   secretKeyFromExistingSecret:
     enabled: true
     name: flagsmith-django
@@ -51,7 +51,7 @@ api:
 
 frontend:
   enabled: true
-  replicacount: 1
+  replicacount: 0
   # The browser talks to the API through the frontend (apiProxy, on by default), so a single
   # Ingress on the frontend Service is enough. This must be the URL the browser uses.
   extraEnv:
@@ -67,7 +67,7 @@ frontend:
 # instead of in-request threads; the chart sets TASK_RUN_METHOD=TASK_PROCESSOR for the API when on.
 taskProcessor:
   enabled: true
-  replicacount: 1
+  replicacount: 0
   # 512Mi was OOMKilled (exit 137, 500+ restarts): it runs the same Django app with gunicorn
   # workers plus the task threads, like the API above.
   resources:

@@ -1,27 +1,10 @@
 # Home Pi Infrastructure
 
-A k3s Kubernetes cluster on a mix of Raspberry Pi 4s and 5s. Ansible handles the bare-metal and cluster
-bootstrap; Argo CD handles everything that runs inside the cluster.
-
-For the deeper "why" behind any of this — architecture notes, per-app config, troubleshooting — see
-[docs/REFERENCE.md](docs/REFERENCE.md). This file is just the steps to get it running.
+This repository runs k3s on Raspberry Pis. Start here for setup. Use the [reference](docs/REFERENCE.md) for workload configuration and troubleshooting, the [ADRs](docs/adr/README.md) for design decisions, and [AGENTS.md](AGENTS.md) for change workflows.
 
 ## Hardware
 
-| Node | IP | Board | Role | Notes |
-|---|---|---|---|---|
-| `rpi-5-1` | 192.168.1.30 | Pi 5 | control plane (etcd + API) | `pi5=true`, `storage=true` (Longhorn replicas, 256GiB) |
-| `rpi-5-2` | 192.168.1.41 | Pi 5 | control plane | `pi5=true` |
-| `rpi-5-3` | 192.168.1.28 | Pi 5 | control plane | `pi5=true` |
-| `rpi-5-4` | 192.168.1.83 | Pi 5 | worker | `pi5=true` |
-| `rpi-5-5` | 192.168.1.95 | Pi 5 | worker | `pi5=true`, `storage=true` (Longhorn replicas, 256GiB) |
-| `rpi-4b-1` | 192.168.1.13 | Pi 4B | worker | |
-| `rpi-4b-2` | 192.168.1.14 | Pi 4B | worker | |
-| `rpi-4b-3` | 192.168.1.18 | Pi 4B | worker | |
-| `rpi-3bplus-1` | 192.168.1.15 | Pi 3B+ (1GB, SD card) | audio node | `audio_output=true`, tainted: runs only node-exporter, Vector and shairport-sync |
-
-Pi 4B and 3B+ disks are too slow for etcd and heavy storage, so the control plane and the Longhorn replicas live on
-Pi 5s. The IPs and groups are defined in `inventory.dist`.
+See the [node inventory and hardware details](docs/REFERENCE.md#hardware-setup).
 
 ```mermaid
 flowchart TB
@@ -32,6 +15,7 @@ flowchart TB
   end
   subgraph wk["Workers - k3s agent"]
     n4["rpi-5-4<br/>Pi 5"]
+    n5["rpi-5-5<br/>Pi 5 - Longhorn"]
     b1["rpi-4b-1<br/>Pi 4B"]
     b2["rpi-4b-2<br/>Pi 4B"]
     b3["rpi-4b-3<br/>Pi 4B"]
@@ -64,9 +48,11 @@ flowchart LR
   sec -. "referenced by" .-> apps
 ```
 
-Ansible owns the machines and the secrets; Argo CD owns everything that runs in the cluster, straight from `apps/`.
+The [Tailscale ownership decision](docs/adr/0010-tailscale-ownership.md) covers tailnet policy, host clients and Kubernetes ingress.
 
 ## Setup (one time)
+
+On your machine you need Ansible 2.13+ and SSH access to every node as `ansible`, with sudo.
 
 1. Clone and pull submodules:
    ```bash
@@ -82,23 +68,7 @@ Ansible owns the machines and the secrets; Argo CD owns everything that runs in 
    make install
    ```
 
-4. Set up Tailscale (needed before deploying) — **two** separate OAuth clients, least-privilege (one lets
-   nodes join the tailnet, the other lets the in-cluster operator expose UIs; a leaked credential for one
-   shouldn't work for the other):
-   - **Node-join client**: Tailscale admin console → Settings → OAuth clients → Generate. Scope: `write`
-     for **Auth Keys** only. Tag: `tag:pi-node`.
-   - **Operator client**: Generate another. Scope: `write` for Services, Devices Core, and Auth Keys. Tag:
-     `tag:k8s-operator`.
-   - Settings → Access Controls, merge into your policy:
-     ```json
-     "tagOwners": {
-       "tag:pi-node": [],
-       "tag:k8s-operator": [],
-       "tag:k8s": ["tag:k8s-operator"]
-     },
-     "autoApprovers": { "services": { "tag:k8s": ["tag:k8s"] } }
-     ```
-   - Settings → enable "HTTPS Certificates".
+4. Configure the tailnet and adopt the existing node-join and operator OAuth clients using the [Terraform guide](terraform/tailscale/README.md). Their credentials are used in step 5.
 
 5. Add secrets to Vault. `group_vars/all/main.yaml` is a plain YAML file in which each secret is its own encrypted
    value (`name: !vault |`), so `ansible-vault edit/view` do not work on it. Encrypt each value and paste the output
@@ -140,73 +110,17 @@ Ansible owns the machines and the secrets; Argo CD owns everything that runs in 
    ```
    All nodes should show `Ready`, all Argo CD Applications `Synced`/`Healthy`.
 
-From there, Longhorn (storage), VictoriaMetrics/Grafana (metrics), OpenSearch
-(logs and a shared search cluster; VictoriaLogs is scaled to zero), Blocky (DNS), SearXNG (search), the redis-operator
-(Blocky's and SearXNG's own small caching clusters), WhoDB (a UI for browsing Postgres, OpenSearch and those caches),
-CloudNativePG (a two-instance Postgres cluster on Longhorn volumes, free to schedule anywhere, behind PgBouncer poolers), Bifrost (an LLM gateway backed by Postgres and its own Redis cache), Flagsmith (feature flags and remote config, stored in that Postgres), Temporal (a
-workflow orchestration platform, backed by that same Postgres cluster), shairport-sync on the dedicated audio node (AirPlay to a USB DAC), a Tor Snowflake proxy (committed, scaled to 0), Homepage (a dashboard linking out
-to every other UI below), Open WebUI (a chat UI for LLMs, backed by Bifrost), the descheduler (periodically rebalances pods across nodes), Trivy Operator (continuous
-vulnerability scanning), and the Tailscale Operator all come up on their own — Argo CD manages them from
-this repo's `apps/` directory. See [docs/REFERENCE.md](docs/REFERENCE.md) for what each one does.
+Argo CD reconciles the [workload Applications](apps/).
 
 ## Make targets
 
-| Command | What it does |
-|---|---|
-| `make install` | Install required Ansible collections |
-| `make deploy` | Run everything (`site.yml`) |
-| `make deploy-system` | OS setup only (hardening, overclock, packages) |
-| `make deploy-k3s` | k3s cluster install only |
-| `make deploy-users` | User/SSH management only |
-| `make deploy-secrets` | Seed cluster Secrets/ConfigMaps only |
-| `make deploy-argocd` | Bootstrap Argo CD only |
-| `make deploy-dashboards` | Import Grafana dashboards (needs a running Grafana; not part of `make deploy`) |
-| `make destroy-cluster` | **Destructive.** Uninstall k3s on every node and remove `/var/lib/longhorn` (asks to confirm) |
-| `make verify` | Node health + Argo CD Application status |
-| `make status` | Node status + Argo CD Application status |
-| `make logs` | Tail k3s logs from the first server |
-| `make syntax-check` | Validate playbook syntax |
-| `make lint` | Run `ansible-lint` |
-| `make clean` | Remove local temp files |
-| `make help` | Show this list |
+Run `make help` for deployment, maintenance and verification targets. The [Makefile](Makefile) lists their commands.
 
 ## Common operations
 
 ### Take a node out for maintenance (drain, reboot, return)
 
-Do **one node at a time**, from a **control-plane node** (`rpi-5-1`, `rpi-5-2` or `rpi-5-3`). Agent nodes have no
-kubeconfig. If the target is itself a control-plane node, run these from a *different* one.
-
-```bash
-# 1. connect to a control-plane node (not the one you are about to drain)
-ssh ansible@192.168.1.30            # rpi-5-1
-
-# 2. make sure the cluster is healthy first
-sudo kubectl get nodes
-sudo kubectl -n longhorn get volumes.longhorn.io     # attached volumes: healthy
-sudo kubectl -n postgres get cluster postgres        # healthy, 2 instances
-
-# 3. cordon the target (no new pods land on it)
-sudo kubectl cordon rpi-4b-2
-
-# 4. drain it (evict its pods; DaemonSet pods and emptyDir data are expected)
-sudo kubectl drain rpi-4b-2 --ignore-daemonsets --delete-emptydir-data
-
-# 5. reboot the target
-ssh ansible@192.168.1.14 sudo reboot
-
-# 6. wait for it to come back Ready, then uncordon
-sudo kubectl get node rpi-4b-2 -w
-sudo kubectl uncordon rpi-4b-2
-
-# 7. wait for Longhorn/Postgres to be healthy again before the next node
-sudo kubectl -n longhorn get volumes.longhorn.io
-sudo kubectl -n postgres get cluster postgres
-```
-
-(`kubectl drain` cordons the node itself, so step 3 is optional - it is listed so you can hold a node out of
-rotation before draining.) Details, what to expect for each app, and what to do if a drain hangs are in
-[Node Maintenance](docs/REFERENCE.md#node-maintenance).
+Follow the [node maintenance procedure](docs/REFERENCE.md#node-maintenance), including health checks before draining and after returning each node.
 
 ### Get secrets out of the cluster
 
@@ -225,64 +139,8 @@ kubectl -n <namespace> get secrets
 kubectl -n <namespace> get secret <name> -o json | jq -r '.data | keys[]'
 ```
 
-Common ones:
-
-| What | Namespace / secret | Key |
-|---|---|---|
-| Grafana admin | `monitoring` / `vmks-credentials` | `admin-user`, `admin-password` |
-| OpenSearch admin | `opensearch` / `opensearch-admin-credentials` | `username`, `password` |
-| Bifrost encryption key | `bifrost` / `bifrost-encryption` | `encryption-key` |
-| Postgres app user (full connection info) | `postgres` / `postgres-app` | `password`, `uri`, `jdbc-uri`, `pgpass` ... |
-| A database role's password (e.g. Grafana) | `postgres` / `<name>-db-credentials` (`grafana-`, `bifrost-`, `flagsmith-`, `whodb-`, `temporal-`, `open-webui-`) | `username`, `password` |
-| Flagsmith DB URL / Django secret key | `flagsmith` / `flagsmith-database`, `flagsmith-django` | `url`, `secret_key` |
-
-The source of truth for the values *you* chose is the Vault, not the cluster:
-```bash
-ansible localhost -e @group_vars/all/main.yaml --ask-vault-pass -m debug -a var=<name>   # read one value
-printf '%s' '<new value>' | ansible-vault encrypt_string --stdin-name <name>              # change: paste over the old block, then: make deploy-secrets
-```
-Changing a secret in the Vault and running `make deploy-secrets` overwrites the in-cluster copy; editing the Secret
-with `kubectl` directly gets overwritten the next time that runs.
+CloudNativePG also creates `postgres/postgres-app` with connection keys including `uri` and `pgpass`. For Ansible-seeded Secret names, namespaces and keys, see the [cluster mappings](group_vars/all/cluster_secrets.yaml). For Vault updates and password rotation, see [Secrets & Variables](docs/REFERENCE.md#secrets--variables).
 
 ## Accessing things
 
-Once Tailscale is set up and synced:
-
-| Service | URL |
-|---|---|
-| Homepage (links to everything below) | `https://home.<tailnet>.ts.net` |
-| Argo CD | `https://argocd.<tailnet>.ts.net` |
-| Grafana | `https://grafana.<tailnet>.ts.net` |
-| Alertmanager | `https://alertmanager.<tailnet>.ts.net` |
-| VictoriaMetrics | `https://victoriametrics.<tailnet>.ts.net/select/0/vmui/` |
-| OpenSearch Dashboards | `https://opensearch.<tailnet>.ts.net` |
-| Zot (image registry) | `https://zot.<tailnet>.ts.net` |
-| Longhorn | `https://longhorn.<tailnet>.ts.net` |
-| SearXNG | `https://search.<tailnet>.ts.net` |
-| Blocky metrics | `https://blocky.<tailnet>.ts.net` |
-| Temporal Web UI | `https://temporal.<tailnet>.ts.net` |
-| Open WebUI | `https://chat.<tailnet>.ts.net` |
-| WhoDB | `https://whodb.<tailnet>.ts.net` |
-| Bifrost | `https://bifrost.<tailnet>.ts.net` |
-| Flagsmith | `https://flags.<tailnet>.ts.net` |
-| Ladder (paywall-bypass proxy) | `https://ladder.<tailnet>.ts.net` |
-
-(Replace `<tailnet>` with your tailnet's `.ts.net` domain — run `tailscale status` on any connected device
-to find it.)
-
-DNS (Blocky) itself is plain LAN access, not Tailscale — point clients at any node's IP on port 53.
-
-**kubectl from your own machine:**
-```bash
-ssh jdurbin@<a-server-ip> sudo cat /etc/rancher/k3s/k3s.yaml > ~/.kube/config_rpi
-sed -i '' 's/127.0.0.1/<that-same-ip>/' ~/.kube/config_rpi
-export KUBECONFIG=~/.kube/config_rpi
-kubectl get nodes
-```
-
-## More detail
-
-[docs/REFERENCE.md](docs/REFERENCE.md) covers: project structure, the GitOps split between Ansible and
-Argo CD, per-app configuration (Longhorn, VictoriaMetrics, OpenSearch, Blocky, SearXNG,
-redis-operator, WhoDB, Postgres/CloudNativePG, Temporal, Homepage, Open WebUI, descheduler, Trivy
-Operator, Tailscale Operator), user management, node maintenance, and troubleshooting.
+Open Homepage at `https://home.<tailnet>.ts.net` or use the [service URL list](docs/REFERENCE.md#access-urls). For LAN DNS, point clients at any node on port 53. For API access, follow the [workstation kubeconfig instructions](docs/REFERENCE.md#kubectl-access-from-your-machine).

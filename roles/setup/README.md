@@ -4,20 +4,15 @@ Prepares Raspberry Pi instances for k3s by optimizing for minimal resource usage
 
 ## What It Does
 
-- Disables unnecessary hardware (Bluetooth, WiFi, audio, camera, HAT interfaces)
-- Reduces GPU memory allocation to 16MB
+- Disables unneeded hardware and services (see Hardware Impact)
 - Enables kernel cgroups for Kubernetes
-- Disables unnecessary services and daemons
 - Installs essential packages for system administration
 - Configures locale, timezone, and keyboard layout
 - Applies a per-board-model mild overclock (see below)
 
 ## Variables
 
-See `group_vars/all/main.yaml`:
-- `timezone` - System timezone (default: America/Los_Angeles)
-- `keyboard_layout` - Keyboard layout (default: us)
-- `locale` - System locale (default: en_US.UTF-8)
+See `group_vars/all/main.yaml`: `timezone` (America/Los_Angeles), `keyboard_layout` (us), `locale` (en_US.UTF-8).
 
 ## Tags
 
@@ -37,16 +32,8 @@ See `group_vars/all/main.yaml`:
 
 ## Hardware Impact
 
-Frees approximately 200-400MB of RAM per node by disabling:
-- On-board Bluetooth
-- WiFi
-- Audio subsystem (ALSA)
-- Camera interface
-- I2C, SPI, 1-Wire interfaces
-- HDMI output
-- GPU memory (reduced from 128MB to 16MB)
-- mpris-proxy
-- avahi-daemon
+Frees roughly 200-400MB of RAM per node by disabling Bluetooth, WiFi, audio (ALSA), camera, I2C/SPI/1-Wire, HDMI,
+mpris-proxy and avahi-daemon, and reducing GPU memory to 16MB.
 
 ## Automatic Package Updates
 
@@ -128,12 +115,9 @@ memory pressure each page fault then reads up to 64MB and saturates the SSD. It 
 Every task that writes to `/boot/firmware/config.txt` notifies the `restart pi after config change` handler
 (`handlers/main.yml`), which only prints a notice that the host needs a reboot. **Nothing reboots, drains or
 cordons a node automatically.** Reboot by hand, one node at a time, following
-[Node Maintenance](../../docs/REFERENCE.md#node-maintenance) (drain with
-`--pod-selector 'longhorn.io/component!=instance-manager'`, reboot, wait for Ready, uncordon).
+[Node Maintenance](../../docs/REFERENCE.md#node-maintenance).
 
 ## Notes
 
-- Idempotent - safe to run multiple times
-- No data loss - only disables hardware and services
-- Config-file changes never reboot a node; the play prints a notice and you reboot by hand (see above)
-- The ansible user is NOT managed by this role
+- Idempotent; only disables hardware and services.
+- The `ansible` user is not managed by this role.

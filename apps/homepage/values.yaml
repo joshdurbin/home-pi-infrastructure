@@ -171,10 +171,10 @@ configMaps:
                 href: https://bifrost.{{ $d }}
                 description: LLM gateway (API, providers, logs, spend)
                 icon: mdi-router-network
-            - Feature Flags:
-                href: https://flags.{{ $d }}
-                description: Flagsmith - feature flags and remote config
-                icon: mdi-flag-outline
+            # - Feature Flags:
+            #     href: https://flags.{{ $d }}
+            #     description: Flagsmith - feature flags and remote config
+            #     icon: mdi-flag-outline
             - Ladder:
                 href: https://ladder.{{ $d }}
                 description: Paywall-bypass reader proxy (paste an article URL)

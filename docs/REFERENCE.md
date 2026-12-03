@@ -1,17 +1,11 @@
 # Reference
 
-> Looking for a quick setup? See the [main README](../README.md) — this is the deep-dive version:
-> architecture rationale, every config option, and troubleshooting. Everything here is optional reading;
-> the main README is all you need to get the cluster running.
-
-A comprehensive Ansible-based infrastructure automation for Raspberry Pi clusters running k3s Kubernetes. This project configures Raspberry Pi instances (Pi 3B+, Pi 4B, Pi 5) as a lightweight k3s Kubernetes cluster, optimized for minimal resource usage by disabling unnecessary hardware features (Bluetooth, audio, camera, HAT interfaces, etc.).
+Use the [setup guide](../README.md#setup-one-time) for a first deployment and the [ADR index](adr/README.md) for the decisions behind this configuration.
 
 **Table of Contents:**
 - [Hardware Setup](#hardware-setup)
-- [Quick Start](#quick-start)
 - [Makefile Commands](#makefile-commands)
-- [System Optimizations](#system-optimizations)
-- [User Management](#user-management)
+- [Host Configuration](#host-configuration)
 - [K3S Verification](#k3s-verification)
 - [Node Maintenance](#node-maintenance)
 - [Telemetry and phone-home](#telemetry-and-phone-home)
@@ -25,21 +19,21 @@ A comprehensive Ansible-based infrastructure automation for Raspberry Pi cluster
 - [Search (SearXNG)](#search-searxng)
 - [Redis Clusters (Blocky + SearXNG Caching)](#redis-clusters-blocky--searxng-caching)
 - [Postgres (CloudNativePG)](#postgres-cloudnativepg)
+- [Local registry (Zot)](#local-registry-zot)
 - [Temporal](#temporal)
 - [Home Dashboard (Homepage)](#home-dashboard-homepage)
 - [Node Rebalancing (descheduler)](#node-rebalancing-descheduler)
 - [Vulnerability Scanning (Trivy Operator)](#vulnerability-scanning-trivy-operator)
 - [Open WebUI](#open-webui)
+- [WhoDB](#whodb)
 - [Bifrost](#bifrost)
 - [Flagsmith](#flagsmith)
 - [Ladder](#ladder)
-- [Collision tracker](#collision-tracker)
 - [Snowflake (Tor)](#snowflake-tor)
 - [Audio node and shairport-sync](#audio-node-and-shairport-sync)
 - [Availability and node maintenance](#availability-and-node-maintenance)
 - [Testing failover (Postgres, Redis)](#testing-failover-postgres-redis)
 - [Exposing UIs via Tailscale Operator](#exposing-uis-via-tailscale-operator)
-- [Tailscale Integration (Optional)](#tailscale-integration-optional)
 - [Cluster Configuration](#cluster-configuration)
 - [Troubleshooting](#troubleshooting)
 - [References](#references)
@@ -53,29 +47,20 @@ A comprehensive Ansible-based infrastructure automation for Raspberry Pi cluster
 | `rpi-5-3` | 192.168.1.28 | Pi 5 (8GB) | control plane | `pi5=true` |
 | `rpi-5-4` | 192.168.1.83 | Pi 5 (8GB) | worker | `pi5=true` |
 | `rpi-5-5` | 192.168.1.95 | Pi 5 | worker | `pi5=true`, `storage=true` (256GiB for Longhorn) |
-| `rpi-4b-1` | 192.168.1.13 | Pi 4B (4GB, 128GB SSD) | worker | |
-| `rpi-4b-2` | 192.168.1.14 | Pi 4B (4GB, 128GB SSD) | worker | |
-| `rpi-4b-3` | 192.168.1.18 | Pi 4B (4GB, 128GB SSD) | worker | |
+| `rpi-4b-1` | 192.168.1.13 | Pi 4B (4GB, 128GB USB 3 SATA SSD) | worker | |
+| `rpi-4b-2` | 192.168.1.14 | Pi 4B (4GB, 128GB USB 3 SATA SSD) | worker | |
+| `rpi-4b-3` | 192.168.1.18 | Pi 4B (4GB, 128GB USB 3 SATA SSD) | worker | |
 | `rpi-3bplus-1` | 192.168.1.15 | Pi 3B+ (1GB, SD card) | audio node | `audio_output=true`, taint `dedicated=audio:NoSchedule` |
 
-- **Control plane** (`[server]`): the three Pi 5s are the etcd members. etcd is very sensitive to disk fsync
-  latency, and the Pi 4B disks are too slow for it, so only Pi 5s are control plane. The membership is
-  deliberately fixed at three (an odd-sized quorum; a fourth member would tolerate no more failures than three).
-  `rpi-5-4` is a Pi 5 that is a worker only (`[agent]`, never `[server]`).
-- **Pi 5 nodes** also carry the disk-heavy workloads (Longhorn replicas, VictoriaMetrics, OpenSearch, Postgres
-  by default), alongside etcd. Revisit if their disks don't keep up with both.
-- **Longhorn**: `rpi-5-1` and `rpi-5-5` carry `storage=true` and hold every volume's replica *data* (256GiB each: `longhorn_disk_reserved_gib` in their host vars); the volumes
-  attach over the network to pods on any node.
-- **`pi5=true`** marks the Pi 5s (derived from the board model each node reports, not declared per host); OpenSearch requires it (its Amazon Linux images won't run on a Pi 4B).
-- **Audio node** (`[audio]`): see [Audio node and shairport-sync](#audio-node-and-shairport-sync). It runs only the
-  k3s agent, node-exporter, Vector and shairport-sync.
-- Everything else, including VictoriaMetrics and (by default) Postgres, is unpinned and can schedule
-  on any node with capacity. Size container memory limits for the smallest node that can run them: the Pi 4Bs
-  report ~3.9GiB (`kubectl get nodes -o jsonpath='{.status.capacity.memory}'`).
-
-See also [Logging](#logging-opensearch), [Storage (Longhorn)](#storage-longhorn) and
-[Monitoring](#monitoring-victoriametrics-grafana).
-
+- **Control plane** (`[server]`): `rpi-5-1`, `rpi-5-2` and `rpi-5-3`, the etcd members. etcd is sensitive to disk fsync
+  latency and the Pi 4B disks are too slow for it. Three is deliberate: a fourth member would tolerate no more failures.
+- **Inventory** ([inventory.dist](../inventory.dist)) records decisions only: `[server]`, `[agent]` (all workers,
+  including the audio node), `[audio]` and `[k3s_cluster]`. Board groups (`pi5` / `pi4` / `pi3`) and the `pi5=true`
+  label come from each node's device tree at the start of a run (`roles/board_facts`), so `hosts: pi4` works in a play
+  but `--limit pi4` does not.
+- **Placement**: storage in [ADR 0003](adr/0003-longhorn-storage-on-two-pi5-nodes.md); the audio node in
+  [Audio node and shairport-sync](#audio-node-and-shairport-sync). Size memory limits for the smallest node that can run
+  the pod (the Pi 4Bs report ~3.9GiB).
 
 ## Project Structure
 
@@ -119,113 +104,9 @@ home-pi-infrastructure/
 ```
 
 
-## Prerequisites
-
-On your control machine:
-- Ansible 2.13+
-- SSH access to all Raspberry Pi instances
-- `ansible_user=ansible` with sudo permissions
-
-## Quick Start
-
-### 1. Clone and Initialize
-
-```bash
-git clone <this-repo>
-cd home-pi-infrastructure
-git submodule update --init --recursive
-```
-
-### 2. Configure Inventory
-
-Edit `inventory.dist` with your node IPs:
-
-```ini
-[all]
-rpi-5-1      ansible_host=192.168.1.30
-rpi-5-2      ansible_host=192.168.1.41
-rpi-5-3      ansible_host=192.168.1.28
-rpi-5-4      ansible_host=192.168.1.83
-rpi-5-5      ansible_host=192.168.1.95
-rpi-4b-1     ansible_host=192.168.1.13
-rpi-4b-2     ansible_host=192.168.1.14
-rpi-4b-3     ansible_host=192.168.1.18
-rpi-3bplus-1 ansible_host=192.168.1.15
-
-[all:vars]
-ansible_user=ansible
-ansible_python_interpreter=/usr/bin/python3
-ansible_password=ansible
-ansible_become_password=ansible
-```
-
-There are no hardware-class groups: each node's board model (`pi5` / `pi4` / `pi3`) is read from its device tree at the
-start of every run (`roles/board_facts`), which sets `board_model` and creates those groups for the run (so `hosts: pi4` works in
-a play, but `--limit pi4` does not: limit by host name). The inventory defines only decisions: `[server]` (the three
-control-plane nodes), `[agent]` (all workers, including the audio node), `[audio]` (the audio node) and
-`[k3s_cluster]` (server + agent).
-
-### 3. Install Ansible Collections
-
-```bash
-make install
-```
-
-Or manually:
-
-```bash
-ansible-galaxy collection install -r requirements.yaml
-```
-
-### 4. Deploy Full Infrastructure
-
-```bash
-make deploy
-```
-
-Or manually:
-
-```bash
-ansible-playbook site.yml -i inventory.dist --ask-vault-pass
-```
-
-**What this does:**
-- **System Prep**: Disables Bluetooth, WiFi, audio; reduces GPU memory; enables cgroups
-- **User Management**: Creates jdurbin user with SSH key and passwordless sudo
-- **K3S Deployment**: Installs and configures k3s cluster (servers + agents)
-- **Argo CD Bootstrap**: Installs Argo CD and its root Application, which then continuously syncs
-  Longhorn, VictoriaMetrics, OpenSearch, Blocky, SearXNG, the redis-operator (Blocky's and SearXNG's own
-  cache clusters), WhoDB, CloudNativePG (Postgres), and the Tailscale Operator from this repo's own
-  `apps/` directory on GitHub — see [GitOps (Argo CD)](#gitops-argo-cd).
-
-This is idempotent - safe to run repeatedly to ensure everything stays configured.
-
 ## Makefile Commands
 
-The Makefile provides convenient shortcuts for common operations:
-
-```bash
-# Installation
-make install                    # Install Ansible collections
-
-# Deployment
-make deploy                     # Deploy full infrastructure
-make deploy-system              # Deploy only system setup
-make deploy-k3s                 # Deploy only k3s cluster
-make deploy-users               # Deploy only user management
-make deploy-secrets             # Seed cluster Secrets/ConfigMaps only
-make deploy-argocd              # Bootstrap Argo CD only
-
-# Verification & Monitoring
-make verify                     # Check cluster health
-make status                     # Show k3s cluster node status
-make logs                       # Tail k3s logs from first server
-
-# Development
-make syntax-check               # Verify playbook syntax
-make lint                       # Run ansible-lint
-make help                       # Show all commands
-```
+Run `make help` for available targets or consult the [Makefile](../Makefile).
 
 ### Running Specific Components
 
@@ -242,98 +123,11 @@ ansible-playbook site.yml -i inventory.dist --ask-vault-pass --tags k3s
 ansible-playbook site.yml -i inventory.dist --ask-vault-pass --tags user_management
 ```
 
-## System Optimizations
+## Host Configuration
 
-This setup disables the following to maximize available memory and CPU:
-
-- On-board Bluetooth
-- WiFi
-- Audio subsystem (ALSA)
-- Camera interface
-- I2C, SPI, 1-Wire HAT support
-- HDMI output
-- GPU memory (reduced to 16MB)
-- mpris-proxy (media player service)
-- avahi-daemon (mDNS discovery)
-
-**Result**: ~200-400MB additional available RAM per node for k3s workloads
-
-Automatic package updates (`unattended-upgrades`) are **on**: staggered overnight per node, security, point-release,
-stable-updates and Raspberry Pi archive packages, never rebooting, and holding back Longhorn's `open-iscsi`/
-`nfs-common` - see `roles/setup/README.md`.
-
-## User Management
-
-### Configuration
-
-User configuration is defined in `roles/user_management/defaults/main.yml`:
-
-```yaml
-managed_users:
-  - username: jdurbin
-    groups:
-      - adm
-    ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKO2h8AOSDnFT0Y96v+O0tkvp10aHp6SpecUBvb3Wmg+"
-```
-
-### Adding New Users
-
-1. Edit `roles/user_management/defaults/main.yml`
-2. Add new user to the `managed_users` list:
-
-```yaml
-managed_users:
-  - username: jdurbin
-    groups:
-      - adm
-    ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKO2h8AOSDnFT0Y96v+O0tkvp10aHp6SpecUBvb3Wmg+"
-  
-  - username: newuser
-    groups:
-      - adm
-    ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-```
-
-3. Deploy: `make deploy-users` or `make deploy`
-
-### User Properties
-
-- **No Password Login**: Password set to `!` - users cannot login with passwords
-- **SSH Key Only**: Authenticated via SSH public key
-- **Sudo Without Password**: Users in `adm` group have passwordless sudo access
-
-### Usage
-
-```bash
-# Login as user (uses SSH key)
-ssh jdurbin@rpi-5-1
-
-# Run commands with sudo (no password required)
-sudo systemctl status k3s
-sudo kubectl get nodes
-
-# Drop to root
-sudo su -
-```
-
-### Removing Users
-
-1. Remove from `managed_users` list in `defaults/main.yml`
-2. Manually delete if needed: `sudo userdel -r username`
-
-### Important Notes
-
-- The `ansible` user is NOT managed by this role - it retains its original configuration
-- Users must have unique usernames across all hosts
-- SSH keys are added via `authorized_keys`
-
-### Common Groups
-
-- `adm`: Full passwordless sudo access
-- `sudo`: Standard sudo group (requires password)
-- `docker`: Docker access (if installed)
-- `video`: GPU/video device access
-- `dialout`: Serial port access
+- Hardware and service trimming, overclocking, automatic package updates and boot settings:
+  [setup role](../roles/setup/README.md).
+- Users and SSH keys: [user_management role](../roles/user_management/README.md).
 
 ## K3S Verification
 
@@ -383,11 +177,6 @@ sudo kubectl logs test-pod
 # Clean up
 sudo kubectl delete pod test-pod
 ```
-
-### Remote Access from Your Machine
-
-See [kubectl Access From Your Machine](#kubectl-access-from-your-machine) below for the full setup
-(the kubeconfig file is root-owned, so a plain `scp` won't work — it needs to be read via `ssh ... sudo cat`).
 
 ## Node Maintenance
 
@@ -459,21 +248,12 @@ sudo kubectl -n postgres get cluster postgres         # 2 instances, healthy
 - **Temporal**: if `temporal-history` crash-loops with `failed to start ringpop`, restart all four services
   together: `sudo kubectl -n temporal rollout restart deploy/temporal-frontend deploy/temporal-matching
   deploy/temporal-worker deploy/temporal-history`.
-- **OpenSearch**: two data nodes with one replica of every index and PDBs on both pools, so a drain takes one pod at a
-  time and stays green once shards re-sync (check `_cluster/health` between nodes). Its client and data nodes are cluster-manager-eligible and on persistent volumes, so evicting either keeps
-  its identity. (See `apps/opensearch/manifests/cluster.yaml` for why that matters.)
+- **OpenSearch** ([ADR 0009](adr/0009-opensearch-shared-log-and-search-store.md)): check `_cluster/health` is green
+  between nodes.
 
 ## Telemetry and phone-home
 
-**Policy**: nothing running here sends usage data, analytics, crash reports, "check for updates" calls or client logs off the network
-that it does not need to function. Downloads the services need (container images, the Trivy and Blocky databases, Grafana plugin
-installs, Bifrost's model pricing list, SearXNG's search queries, Argo CD reading git) are not telemetry and are left alone. Check
-every new service against this list before adding it, and put its opt-out in git, not in the UI.
-
-**Defence in depth.** The switches below are the primary control. Some namespaces also have egress NetworkPolicies that cannot reach
-the internet at all (Temporal, WhoDB, Open WebUI, Flagsmith, Postgres, Redis), which contains a service even if a switch is
-missed or an image update adds a new call. Namespaces without one (`monitoring`, `kube-system`, `trivy-system`, `tailscale`, ...)
-rely on the switches alone, so those are the ones to re-check after an upgrade.
+Policy: [ADR 0006](adr/0006-telemetry-opt-out-and-egress-policies.md). Check every new service against this table.
 
 | Service | What it sends by default | Opt-out (where it lives) |
 |---|---|---|
@@ -547,44 +327,12 @@ cluster-admin access — fine for a single-user homelab, but keep it as private 
 
 ## GitOps (Argo CD)
 
-Longhorn, VictoriaMetrics, OpenSearch, Blocky, SearXNG, redis-operator, WhoDB,
-CloudNativePG, Postgres, Temporal, Homepage, Open WebUI, the descheduler, Trivy Operator, and the
-Tailscale Operator are no longer installed or upgraded by Ansible. Argo CD runs in-cluster (namespace
-`argocd`) and continuously reconciles every child `Application` under this **same** repo's `apps/`
-directory (one directory can hold more than one `Application` - some apps are deliberately split across
-a few, ordered by `sync-wave`, to avoid CRD-ordering races - so this is deliberately not quoted as a
-single number that would just go stale again at the next addition) — edit a file there, commit, and Argo
-CD applies it within its
-next poll cycle (or immediately via `argocd app sync` / the UI). This replaced hand-templating every
-chart's values through Jinja and running `kubectl`/`helm` manually to fix drift — Argo CD's own continuous
-reconciliation makes drift structurally impossible to miss.
+What Ansible and Argo CD each own: [ADR 0001](adr/0001-ansible-bootstraps-argocd-owns-apps.md). Application ordering:
+[ADR 0008](adr/0008-sync-waves-and-split-applications.md).
 
-**One repo, two independent consumers:**
-- **Ansible** (everything outside `apps/`): bare-metal OS setup, k3s cluster bootstrap, node
-  labels/hardware/reboot orchestration, and the one-time Argo CD install + bootstrap
-  `Application`/`AppProject` (`roles/argocd/`). Ansible never reads `apps/`.
-- **Argo CD** (`apps/` only): one directory per app, each with an `Application` manifest (Argo CD's
-  multi-source feature: one source is the real upstream Helm chart, a second supplies `values.yaml` from
-  this same repo, a third — where needed — supplies plain manifests like NetworkPolicies or Ingresses)
-  plus that `values.yaml`. Argo CD's own root `Application` (the classic "app of apps" pattern) watches
-  `apps/*/application.yaml` and syncs each one as a child Application. Argo CD never reads anything
-  outside `apps/`.
-
-Keeping Argo CD's own bootstrap config in the same repo it manages (rather than a separate one) is simpler
-to operate day to day, and there's no real conflict: the two halves don't overlap and each tool ignores
-the other's files entirely.
-
-**Where Argo CD reads from**: this repo is public on GitHub
-(`https://github.com/joshdurbin/home-pi-infrastructure.git`), so Argo CD (running in-cluster on the Pis)
-just points straight at it — no credentials needed, same as the public Helm chart repos above. `git push`
-from anywhere and Argo CD picks it up within its next poll cycle (or immediately via `argocd app sync` /
-the UI).
-
-(This repo started out served locally over the LAN via `git daemon`, back when it wasn't yet pushed to
-GitHub — that's gone now that it's a public GitHub repo. If it were private instead, Argo CD would need a
-credential: either a read-only SSH deploy key or a fine-grained PAT, stored as a `Secret` in the `argocd`
-namespace labeled `argocd.argoproj.io/secret-type: repository` — worth revisiting if this repo is ever made
-private.)
+Argo CD's root Application watches `apps/*/application.yaml` in
+`https://github.com/joshdurbin/home-pi-infrastructure.git` (public, so no credential). If the repo becomes private, add a
+repository Secret in `argocd` labelled `argocd.argoproj.io/secret-type: repository`.
 
 **Bootstrap Argo CD:**
 ```bash
@@ -613,53 +361,15 @@ Argo CD on a fresh install, so it has to be GitOps-managed (Argo CD's own retry/
 gracefully; a one-shot Ansible task wouldn't). Dashboards: grafana.com IDs 19993 and 19974 (the maintained
 "ArgoCD / Operational" and "/ Application" overviews).
 
-**Secrets bridge**: `apps/` must never contain real credentials, but a few of these apps need some (Grafana
-admin password, Tailscale OAuth client, SearXNG's `secret_key` and metrics password, OpenSearch's admin
-password, Open WebUI's session-signing key — Blocky needs none at all, see below).
-Those stay exactly where they already were — Ansible Vault, in `group_vars/all/main.yaml` — and a single
-role, **`k8s_secrets`**, applies the resulting `Secret`/`ConfigMap` objects directly to the cluster,
-decoupled from git
-entirely.
-
-`k8s_secrets` is deliberately generic and data-driven: it's a two-task loop (`roles/k8s_secrets/tasks/main.yaml`) over a single list,
-**`k8s_secrets`**, defined in `group_vars/all/cluster_secrets.yaml` — one file that's the complete answer
-to "what gets seeded into the cluster and why." Adding another one later means adding a list entry there,
-not writing a new role.
-
-`apps/`'s `values.yaml` files reference those objects by name (`existingSecret: ...`, or a chart's own
-"expects a pre-created Secret" convention) rather than embedding any credential inline. Run this before the
-Argo CD bootstrap above (or any time after — it's idempotent) so the objects exist before each
-Application's first sync:
-```bash
-ansible-playbook site.yml -i inventory.dist -t secrets --ask-vault-pass
-```
-
-**Reading a secret back out of the cluster** (from a control-plane node, or anywhere with a kubeconfig):
-```bash
-kubectl -n <namespace> get secret <name> -o jsonpath='{.data.<key>}' | base64 -d; echo
-kubectl -n <namespace> get secret <name> -o json | jq -r '.data | map_values(@base64d)'   # every key
-kubectl -n <namespace> get secret <name> -o json | jq -r '.data | keys[]'                  # key names only
-```
-The commonly wanted ones are tabled in the main [README](../README.md#get-secrets-out-of-the-cluster). The values
-you chose yourself live in the Vault (`ansible localhost -e @group_vars/all/main.yaml --ask-vault-pass -m debug -a var=<name>`), which is the source of
-truth: editing a Secret with `kubectl` is overwritten by the next `make deploy-secrets`.
+**Secrets bridge**. Add namespace, object and key mappings to the [seed list](../group_vars/all/cluster_secrets.yaml). Run `make deploy-secrets` before the consuming Application's first sync. See the [Vault ownership decision](adr/0002-secrets-bridge-vault-to-cluster.md) and [commands for reading a Secret](../README.md#get-secrets-out-of-the-cluster).
 
 ## Storage (Longhorn)
 
-Distributed block storage backing every PVC that requests the `longhorn` StorageClass. Namespace: `longhorn`.
-**The chart install and all settings now live in this repo's `apps/` directory** (see [GitOps (Argo CD)](#gitops-argo-cd)) — Argo CD
-reconciles it continuously; this repo only handles the host-level package prerequisites Longhorn needs on
-every node.
+Replica placement, redundancy and the network limit on PVC performance: [ADR 0003](adr/0003-longhorn-storage-on-two-pi5-nodes.md).
 
-**Capacity model** (see `apps/longhorn/values.yaml` in this repo's `apps/` directory for the actual settings):
-- Data replicas live **only** on `rpi-5-1` and `rpi-5-5` (the `storage=true` labeled nodes) — 256GiB usable
-  per node, and since Longhorn keeps 2 replicas, plan for ~half of requested storage as the real usable ceiling.
-- `longhorn-manager`, the UI, the driver, and the CSI components run on every node except the tainted audio Pi — any pod anywhere
-  in the cluster can attach and use a Longhorn volume, even though the data itself only ever lives on the
-  two storage nodes. This is deliberate: it's the difference between "where Longhorn's software runs" and
-  "where replica data is placed."
-- No automatic backups, no automatic snapshots (both explicitly disabled).
-- `data_locality: best-effort`, `replicas: 2` — a volume survives either storage node going down.
+Backs every PVC that requests the `longhorn` StorageClass. Namespace: `longhorn`. Settings are in
+`apps/longhorn/values.yaml`; Ansible only installs the host packages. Each storage node offers 256GiB; with 2 replicas,
+plan on about half of the total requested size. There are no automatic backups or snapshots.
 
 **Deploy/update the host prerequisites only** (for the actual chart config, edit
 `apps/longhorn/values.yaml` and commit — Argo CD picks it up on its own):
@@ -683,31 +393,13 @@ kubectl -n longhorn get pods
 
 ## Monitoring (VictoriaMetrics, Grafana)
 
-Metrics for the whole cluster, retained for **7 days**. Namespace: `monitoring`.
-**The chart install and all settings now live in this repo's `apps/` directory** (see [GitOps (Argo CD)](#gitops-argo-cd))
-(`apps/victoria-metrics/`) — Argo CD reconciles it continuously. This repo's only
-remaining job here is seeding the Grafana admin credentials Secret via the generic `k8s_secrets` role (see
-[Secrets bridge](#gitops-argo-cd) above for why that can't live in git).
+Retention and topology: [ADR 0012](adr/0012-victoriametrics-metrics-store.md). Dashboards: [ADR 0014](adr/0014-grafana-metrics-dashboards.md).
 
-- **Metrics**: `victoria-metrics-k8s-stack` Helm chart — bundles the VictoriaMetrics operator, a
-  `vmcluster` (metrics storage, below), `vmagent` (scraper, cluster-wide), `vmalert`, Alertmanager, kube-state-metrics,
-  node-exporter, and **Grafana** (bundled as part of this chart — there's no separate Grafana role).
-- **Cluster-mode storage** (so a node in maintenance never stops ingestion or queries): **2 `vminsert`**
-  (stateless, receive writes), **2 `vmstorage`** (each with its own 10Gi Longhorn PVC; `replicationFactor: 2`, so each
-  holds a full copy) and **2 `vmselect`** (stateless, serve queries; cache in an emptyDir), all behind a `VMCluster`
-  CR (`vmcluster` in `apps/victoria-metrics/values.yaml`; the single-node `vmsingle` is off). **2 `vmagent`s** scrape
-  every target independently; the duplicate samples are collapsed by `dedup.minScrapeInterval: 30s` on vmstorage and
-  vmselect. Every component has required anti-affinity (one per node) and a PDB (`maxUnavailable: 1`), so a drain
-  evicts one at a time and the other keeps serving. Retention is 7d. The `vmstorage` Longhorn volumes keep Longhorn's
-  default of 2 replicas on purpose: with 1, draining the `storage=true` node holding one would be blocked by
-  Longhorn's last-replica drain policy.
-- Nothing here is pinned to a node. Everything - including vmstorage, with its PVCs on Longhorn - can schedule on
-  a 4GB Pi 4B as well as a Pi 5 (vmstorage requests 1Gi, vmselect 512Mi, vminsert 512Mi, vmagent 512Mi, all of which
-  are only placed where that much is free), and Grafana, vmalert, kube-state-metrics and node-exporter were never
-  pinned.
-- **Grafana auth**: anonymous Admin access is enabled (`disable_login_form: true`) — visiting the UI drops
-  you straight in with no login prompt. Reasonable for a single-user homelab already gated by kubeconfig
-  access; the admin/password secret still exists underneath if you ever want to re-enable the login form.
+Namespace: `monitoring`. The `victoria-metrics-k8s-stack` chart (`apps/victoria-metrics/`) bundles the operator,
+the `VMCluster`, `vmagent`, `vmalert`, Alertmanager, kube-state-metrics, node-exporter and Grafana.
+
+Grafana has anonymous Admin access (`disable_login_form: true`). The admin Secret still exists if you re-enable the
+login form.
 
 **Seed/update the Grafana admin credentials Secret** (for the actual chart config, edit
 `apps/victoria-metrics/values.yaml` and commit):
@@ -723,12 +415,9 @@ kubectl -n monitoring port-forward svc/vmks-grafana 3000:80
 ```
 Visit `http://localhost:3000` — no login required.
 
-Pre-configured datasources (all provisioned automatically): **VictoriaMetrics** (x2 — Prometheus-compatible
-and native), **Alertmanager**, and **OpenSearch** (the logs store; VictoriaLogs is scaled to zero; see [Logging](#logging-opensearch) below).
+Provisioned datasources: **VictoriaMetrics** (Prometheus-compatible and native) and **Alertmanager**.
 
-Dashboards can be imported from grafana.com via `roles/grafana_dashboards/` (`make deploy-dashboards`; it is not part of `make deploy`) — see that role's own README for what's included and why, and for the
-handful already provisioned automatically by the chart itself (Kubernetes cluster/node views, CoreDNS,
-etcd, Node Exporter Full, and all four VictoriaMetrics dashboards).
+To import community dashboards: `make deploy-dashboards` ([role README](../roles/grafana_dashboards/README.md)).
 
 ### Accessing Metrics Directly (optional)
 
@@ -740,76 +429,16 @@ VictoriaMetrics' own UI is at `http://localhost:8481/select/0/vmui/`; the raw Pr
 
 ## UniFi telemetry (UnPoller)
 
-[UnPoller](https://github.com/unpoller/unpoller) (`apps/unpoller/`, namespace `unpoller`, one pod) logs in to the UniFi Network
-application on the UDM (`https://192.168.1.1`) and exposes what it reads - sites, the gateway, switches, access points and every
-client - as Prometheus metrics on `:9130/metrics`. vmagent scrapes it (`VMServiceScrape`), so the data lands in VictoriaMetrics next
-to everything else, and the Prometheus-datasource UniFi-Poller dashboards (grafana.com 11311 Network Sites, 11313 USG/UDM, 11312
-switches, 11314 access points, 11315 clients; 11310 DPI if enabled) are in `roles/grafana_dashboards`.
-
-- **Credential**: a UniFi API key (UniFi Network > Settings > Control Plane > Integrations), or a local read-only account.
-  Vault variable `unifi_poller_api_key` (`ansible-vault encrypt_string`, see Secrets & Variables) -> Secret `unpoller-credentials`
-  (key `UP_UNIFI_DEFAULT_API_KEY`) via `make deploy-secrets`. UnPoller only issues GET requests.
-- **Configuration** is environment variables (`UP_<SECTION>_<KEY>`) in `apps/unpoller/values.yaml`: Prometheus output on, InfluxDB and
-  Loki off (InfluxDB is ON by default in UnPoller and would otherwise retry a database that does not exist), self-signed certificate
-  accepted, DPI off (about 150 extra series per client).
-- **Network**: a NetworkPolicy lets it reach DNS and `192.168.1.1:443` only; only the `monitoring` namespace may reach `:9130`. If the
-  UDM's address ever changes, update the policy and `UP_UNIFI_DEFAULT_URL`.
-- **Footprint**: a 10 MB image, requests 25m / 48Mi, limit 128Mi.
+UniFi metrics from the UDM into VictoriaMetrics: see the [UnPoller README](../apps/unpoller/README.md).
 
 ## Logging (OpenSearch)
 
-Container and host (journald) logs, retained **7 days**, in the shared **OpenSearch** cluster (details below).
-**VictoriaLogs** (`apps/victoria-logs/`) is scaled to zero - `replicaCount: 0` on the server and vlagent, Grafana
-datasource excluded, Ingress commented out, config and PVCs kept; its old design was two independent full copies
-fed through vlagent. Bring it back by restoring those replica counts, the datasource, the Ingress and the
-`vlogs`/`vlogs_host` Vector sinks (git history, `values-vector.yaml`).
-
-### OpenSearch
-
-Container + host logs for the whole cluster, retained for **~7 days** (index-boundary granularity, not
-an exact cutoff - see below). Namespace: `opensearch`. The **OpenSearch Kubernetes Operator** reconciles
-a set of custom resources in `apps/opensearch/manifests/` into the actual running cluster - Argo CD
-installs the operator and applies those resources continuously. See `apps/opensearch/README.md` for the
-full rationale (why an operator over the plain chart an earlier version of this app used, why OpenSearch
-over Elasticsearch/Kibana naming, why TLS + auth are mandatory here unlike everywhere else in this
-cluster, why Vector rather than a new log shipper); this section covers day-to-day access.
-
-**Prerequisite**: `opensearch_admin_password` must be set in Vault (`ansible-vault encrypt_string --stdin-name opensearch_admin_password`,
-pasted into `group_vars/all/main.yaml`) before this deploys successfully - see [Secrets & Variables](#secrets--variables).
-
-- **Topology**: an `OpenSearchCluster` custom resource (`apps/opensearch/manifests/cluster.yaml`) with two
-  node pools - `client` (cluster-manager + ingest, 2Gi PVC) and `data` (data + cluster-manager, 10Gi PVC,
-  `storageClassName: longhorn`) - plus its own `dashboards` section (not a separate chart under the operator).
-  Two pods of each (client, data, dashboards) on different nodes with required anti-affinity (and PDBs for the pools):
-  four manager-eligible nodes give a 3-voter set that survives any one node, and indices keep one replica so every
-  shard exists on both data nodes. All pods pinned to the Pi 5s (the image can't run on a Pi 4B CPU). About 7Gi of
-  limits; `apps/opensearch/README.md` describes running lean and, importantly, how to scale down safely (a naive
-  `replicas` decrease turned the cluster red once).
-- **Log shipping**: one Vector DaemonSet, writing to daily
-  `logs-*`/`logs-host-*` indices via OpenSearch's bulk API, now authenticating with TLS + basic auth
-  (`apps/opensearch/values-vector.yaml`).
-- **Retention**: an `OpenSearchISMPolicy` custom resource (`apps/opensearch/manifests/ism-policy.yaml`)
-  deletes `logs-*` indices once `min_index_age: 7d`; an `OpenSearchIndexTemplate`
-  (`apps/opensearch/manifests/index-template.yaml`) sets `number_of_replicas: 1` for those same indices
-  (a primary on one data node, a replica on the other). Indices created earlier keep their old count: raise them
-  once with `PUT logs-*,logs-host-*/_settings {"index":{"number_of_replicas":1}}`.
-- **Auth**: unlike everywhere else in this cluster (Grafana's anonymous Admin, Argo CD via tailnet),
-  **mandatory** here - the operator has no equivalent of a fully-disabled security plugin. TLS is
-  operator-generated (self-signed), and Vector/Dashboards authenticate with the same
-  `opensearch-admin-credentials` Secret. Dashboards' own TLS to the *browser* is still disabled
-  (`dashboards.tls.enable: false` in `cluster.yaml`) - Tailscale remains the access boundary for that leg.
-- **Prometheus metrics**: the official `opensearch-project/opensearch-prometheus-exporter` plugin,
-  installed declaratively via `cluster.yaml`'s `general.pluginsList` (version-matched exactly to this
-  cluster's OpenSearch, 3.9.0.0 - updating that list triggers a rolling restart to install it). Exposes
-  `/_prometheus/metrics` on the same port 9200 - the security plugin wraps that endpoint too, so
-  `apps/opensearch/manifests/vmservicescrape.yaml` authenticates with the same
-  `opensearch-admin-credentials` Secret, over HTTPS with `insecureSkipVerify` (self-signed cert, same as
-  Vector). Dashboard: grafana.com ID 20827, built from the plugin's own mixin (the plugin was migrated
-  to the `opensearch-project` org from an earlier Aiven-maintained fork - same metric naming lineage).
+Store, shipper, topology and retention: [ADR 0009](adr/0009-opensearch-shared-log-and-search-store.md). Setup, users,
+scaling, metrics and removal: [OpenSearch README](../apps/opensearch/README.md).
 
 ### Accessing OpenSearch Dashboards
 
-Via Tailscale (see [Accessing things](../README.md#accessing-things) in the main README):
+Via Tailscale (see [Access URLs](#access-urls)):
 `https://opensearch.<tailnet>.ts.net`. Or port-forward:
 ```bash
 kubectl -n opensearch port-forward svc/opensearch-dashboards 5601:5601
@@ -826,75 +455,30 @@ kubectl -n opensearch port-forward svc/opensearch 9200:9200
 curl -k -u admin:<opensearch_admin_password> "https://localhost:9200/logs-*/_search?q=error"
 ```
 
-### Node Labels Reference
-
-| Label | Nodes | Used by |
-|---|---|---|
-| `storage=true` | rpi-5-1, rpi-5-5 | Longhorn replica placement (physical data) |
-| `pi5=true` | rpi-5-1..5 | OpenSearch (Amazon Linux images need a Pi 5 CPU) |
-
-The former `telemetry=true` (VictoriaMetrics) and `database=true` (Postgres) labels are gone -
-those workloads are unpinned. Postgres's optional `local` storage mode pins to `rpi-5-1`/`rpi-5-4` by
-hostname instead (`apps/postgres/cluster/components/local`), so no custom label is needed for it.
-
-Labels are declared per-host in `host_vars/rpi-5-*.yaml` under the `k8s_labels` key (decisions such as `storage=true`; `pi5=true` is
-derived from the hardware by `roles/board_facts`), and applied to the live
-cluster by the `k8s_labels` role (which reads every host's `k8s_labels` var and patches the matching
-Kubernetes Node object — not tied to any single chart-deploying role). Labels are deliberately *not* driven
-by group_vars, since this repo's `ansible.cfg` doesn't set `hash_behaviour = merge`, so a
-group_vars-level `k8s_labels` would be silently replaced outright (not merged) by any host's own
-`k8s_labels` in `host_vars/`, rather than combined with it.
-
 ## DNS (Blocky)
 
-A single [Blocky](https://0xerr0r.github.io/blocky/) instance for the whole LAN — resolves DNS for any
-client pointed at it, blocking ads/trackers and forwarding everything else upstream over
-**DNS-over-TLS to Cloudflare**. Namespace: `blocky`. DHCP is out of scope — point clients at it manually or
-via your router's DNS setting. **The chart install, config, NetworkPolicy, and metrics wiring all live in
-the `apps/` directory** (`apps/blocky/`, see [GitOps (Argo CD)](#gitops-argo-cd)) — Argo CD reconciles them
-continuously. Unlike every other app here, **this one needs nothing from Ansible at all**: Blocky has no
-admin login, so its entire config is non-secret and lives as a plain git-managed manifest.
+A single [Blocky](https://0xerr0r.github.io/blocky/) instance resolves DNS for the LAN, blocks ads and trackers, and
+forwards upstream over DNS-over-TLS to Cloudflare. Namespace: `blocky`, in `apps/blocky/`. It needs nothing from
+Ansible. DHCP is out of scope: point clients at it by hand or in the router.
 
 - **Chart**: `bjw-s-labs/app-template` (the same generic "common" chart used for every non-vendor-chart app
   here) running the `ghcr.io/0xerr0r/blocky` image directly — one container, no sidecar.
-- **Config**: `apps/blocky/manifests/configmap.yaml`, mounted **read-only** at `/app/config.yml`. No
-  init-container seed-once workaround like AdGuard needed: Blocky is genuinely stateless and never
-  rewrites its own config, so a plain read-only ConfigMap mount is all that's required.
-- **Blocklist**: OISD (small) — same list AdGuard used, a low-false-positive list.
+- **Config**: `apps/blocky/manifests/configmap.yaml` (upstreams, OISD small blocklist), mounted read-only. Edit and
+  commit to change it.
 - **Cache backend**: Blocky's native `redis:` config (in `configmap.yaml`) points at `blocky-cache`'s
   Sentinel cluster for master discovery — see [Redis Clusters](#redis-clusters-blocky--searxng-caching)
   below. `required: false`, so a cache outage degrades to in-memory-only caching rather than blocking DNS
   resolution.
-- **Storage**: none for Blocky itself — no mutable runtime config, no required local persistence. Its
-  cache backend does have storage, see [Redis Clusters](#redis-clusters-blocky--searxng-caching) below.
-- **Metrics**: native Prometheus endpoint at `/metrics` (port 4000), wired to `vmagent` via a
-  `VMServiceScrape` (`apps/blocky/manifests/vmservicescrape.yaml`) — verified this actually gets scraped
-  (`vmagent`'s `serviceScrapeSelector` is `selectAllByDefault: true` in this chart, confirmed against the
-  real `victoria-metrics-k8s-stack` chart templates). Worth calling out: the old adguard-exporter never
-  has no exporter at all - it is scraped directly through that `VMServiceScrape`.
-- **Services**: two dedicated `LoadBalancer` Services (via k3s's built-in ServiceLB, which stays enabled
-  for these) — `blocky-dns` (53/tcp+udp, for LAN clients) and `blocky-http` (4000/tcp, metrics + the
-  DNS-over-HTTPS endpoint — Blocky has no admin dashboard to expose, unlike AdGuard, but this is still
-  reachable via the Tailscale Operator, see below, for checking `/metrics` remotely).
-- **Egress NetworkPolicy** (`apps/blocky/manifests/networkpolicy.yaml`) — same shape as the AdGuard policy
-  it replaces: DNS-over-TLS (853/tcp) locked to the exact Cloudflare upstream IPs, port 53 to CoreDNS only
-  (blocklist hostname lookups), port 443 left broad (blocklist CDNs rotate IPs).
+- **Metrics**: `/metrics` on port 4000, scraped by `manifests/vmservicescrape.yaml`.
+- **Services**: `LoadBalancer` `blocky-dns` (53) and `blocky-http` (4000, metrics and DNS-over-HTTPS). Exposure:
+  [ADR 0011](adr/0011-cluster-internal-by-default-tailnet-for-access.md).
+- **Egress NetworkPolicy**: DNS-over-TLS to the Cloudflare IPs only, port 53 to CoreDNS, 443 open for blocklist CDNs.
 
-**Deploy/update**: nothing Ansible-side to run — edit `apps/blocky/manifests/configmap.yaml` (upstreams,
-blocklists) directly and commit; Argo CD picks it up on its own.
-
-**Point a client at it**: use either node's IP (ServiceLB exposes every node's own IP) or, once the
-Tailscale Operator step below is done, `https://blocky.<tailnet>.ts.net` for `/metrics` — the DNS service
-itself is only reachable via plain LAN IP:53, not through Tailscale.
+**Point a client at it**: use any node IP on port 53.
 
 ## Search (SearXNG)
 
-A single [SearXNG](https://docs.searxng.org/) metasearch instance — queries multiple search engines
-(Google, Bing, DuckDuckGo, Wikipedia, and whatever else ships in its default engine set) and aggregates
-results without tracking or profiling you. Namespace: `searxng`. **The chart install, config, and
-NetworkPolicy all live in `apps/searxng/`** (see [GitOps (Argo CD)](#gitops-argo-cd)) — Argo CD reconciles
-them continuously. **Tailscale-only** — unlike Blocky/AdGuard there's no LAN-wide LoadBalancer, since this
-is a web UI, not a port every LAN client needs to hit directly (same pattern as Grafana/Longhorn/Argo CD).
+A [SearXNG](https://docs.searxng.org/) metasearch instance, namespace `searxng`, in `apps/searxng/`.
 
 - **Chart**: `bjw-s-labs/app-template`, running the official `docker.io/searxng/searxng` image directly —
   one container, no sidecar.
@@ -913,49 +497,25 @@ is a web UI, not a port every LAN client needs to hit directly (same pattern as 
 - **Storage**: none for SearXNG itself — it stores no user data or query history server-side by design
   (that's the whole point of it), and its on-disk cache is fine to lose on restart. Its own redis/valkey
   cache does have storage, see [Redis Clusters](#redis-clusters-blocky--searxng-caching) below.
-- **Rate-limiting / bot-protection**: configured via `valkey.url` in
-  `roles/k8s_secrets/templates/searxng-config.yaml.j2`, pointing at `searxng-cache` — see
-  [Redis Clusters](#redis-clusters-blocky--searxng-caching) below for the real caveat: SearXNG's client
-  can't discover a new master after a failover, unlike Blocky's.
-- **Metrics**: SearXNG does have a native OpenMetrics endpoint after all (confirmed directly against its
-  source, `searx/settings.yml`/`searx/webapp.py` - an earlier version of this doc claimed otherwise and
-  was wrong). `general.enable_metrics`/`general.open_metrics` (set via the same seeded `settings.yml`,
+- **Rate-limiting / bot-protection**: `valkey.url` in the seeded settings points at `searxng-cache`
+  ([Redis](#redis-clusters-blocky--searxng-caching)).
+- **Metrics**: `general.enable_metrics`/`general.open_metrics` (set via the same seeded `settings.yml`,
   `searxng_metrics_password`) expose `/metrics`, guarded by HTTP Basic Auth where **only the password is
   ever checked** - the username is never validated, so the `searxng-metrics-basic-auth` Secret's
   username is a fixed placeholder, not a real credential. No community Grafana dashboard exists for this
   (checked) - the metrics are scraped and queryable, just not pre-visualized. Its redis cache's own
   metrics *are* scraped too, and do have a dashboard — see below.
 - **Egress NetworkPolicy** (`apps/searxng/manifests/networkpolicy.yaml`): port 443 stays broad by
-  necessity — search engines have far too many arbitrary/rotating IPs to allowlist, unlike Blocky/AdGuard's
+  necessity — search engines have far too many arbitrary/rotating IPs to allowlist, unlike Blocky's
   fixed Cloudflare DoT IPs. Port 53 to CoreDNS resolves each engine's hostname.
 
-**One-time**: create the secret key and metrics password in Vault before first deploy — fresh random
-values are fine, there's nothing to remember about either:
-```bash
-openssl rand -hex 32
-ansible-vault encrypt_string --stdin-name <name>
-```
-Add:
-```yaml
-searxng_secret_key: "<paste a generated value>"
-searxng_metrics_password: "<paste another generated value>"
-```
-
-**Seed/update the config:**
-```bash
-ansible-playbook site.yml -i inventory.dist -t secrets --ask-vault-pass
-```
-
-**Access it**: `https://search.<tailnet>.ts.net` once the Tailscale Operator step below has synced.
+**Vault**: `searxng_secret_key` and `searxng_metrics_password` ([setup](../README.md#setup-one-time)). After a change,
+run `make deploy-secrets`.
 
 ## Redis Clusters (Blocky + SearXNG Caching)
 
-Two small, independent master+replica redis clusters — one backing Blocky's cache/blocking-state, one
-backing SearXNG's rate-limiter — each with automatic failover via Sentinel. **Everything here lives in
-`apps/redis-operator/`, `apps/blocky/manifests/`, and `apps/searxng/manifests/`** (see
-[GitOps (Argo CD)](#gitops-argo-cd)) — Argo CD reconciles all of it continuously; nothing here needs
-Ansible except SearXNG's `valkey.url` setting (part of its seeded `settings.yml`, see
-[Search (SearXNG)](#search-searxng) above).
+Two master+replica caches, `blocky-cache` and `searxng-cache`, with Sentinel failover. Manifests: `apps/redis/`
+(operator in `apps/redis-operator/`).
 
 - **Operator**: [OT-Container-Kit redis-operator](https://github.com/OT-CONTAINER-KIT/redis-operator)
   (`apps/redis-operator/`), namespace `redis-operator`, watches every namespace for its `RedisReplication`
@@ -983,10 +543,6 @@ Ansible except SearXNG's `valkey.url` setting (part of its seeded `settings.yml`
 - **Known operator quirk**: if a sentinel *container* restarts in place, the image appends its
   `sentinel monitor` line to the persisted config again and crashes with `Duplicate master name`. Delete that
   pod (`kubectl -n redis delete pod redis-sentinels-sentinel-<n>`) to get a fresh volume.
-- **No Bifrost cache.** There used to be a third cache, `bifrost-cache`, that nothing used: Bifrost's Redis mode is a
-  semantic cache and needs the RediSearch module (`FT.*`), which neither the operator's Redis image nor the official
-  `redis:8` image ships (both only have `vectorset`; `redis/redis-stack-server` does, and runs under the operator, but it
-  would also need an embedding model). Removed rather than kept idle; the pods, volumes and its Sentinel group are gone.
 - **Sizing**: `maxmemory 128mb` / `allkeys-lru` (set via `redisConfig.dynamicConfig` on the
   `RedisReplication`) — these are small caches, not a source of truth. Each redis container gets a 192Mi
   memory limit — `maxmemory` plus headroom for redis's own process overhead, client buffers and
@@ -1037,12 +593,8 @@ Browse both caches in [WhoDB](#whodb) (pre-connected to each cluster's `-master`
 
 ## Postgres (CloudNativePG)
 
-A primary + streaming-replica Postgres cluster, managed by the [CloudNativePG](https://cloudnative-pg.io/)
-operator (`apps/cloudnative-pg/`) rather than a hand-assembled Patroni+DCS setup - the operator itself is
-the "control plane" that handles failover and primary/replica promotion, no separate component needed for
-that. The actual cluster (`apps/postgres/`) is internal-only for now (no Tailscale Ingress, no external
-exposure) - deliberately, applications are meant to reach it only through the two poolers below, never
-directly.
+Why CloudNativePG and PgBouncer: [ADR 0004](adr/0004-postgres-cnpg-with-pgbouncer.md). Applications connect only through
+the poolers; there is no external exposure.
 
 - **Operator**: `apps/cloudnative-pg/`, namespace `cnpg-system`, official `cnpg/cloudnative-pg` chart.
   Installs the `Cluster`/`Pooler`/etc. CRDs `apps/postgres/` depends on. Exports its own controller metrics
@@ -1109,13 +661,9 @@ directly.
   a Secret reference) and database ownership declaratively. They do **not** cover GRANT-level permissions on
   specific schemas/tables beyond ownership - that stays each application's own concern (init SQL,
   migrations), same as most Postgres operators.
-- **ProxySQL (scaled to zero)**: tried as the connection proxy in place of the poolers and rolled back. Its whole
-  configuration is still in `apps/postgres/manifests/proxysql*.yaml` and `apps/proxysql-operator/`, switched off by a
-  `directory.exclude` in `apps/postgres/application.yaml`. Why it did not work: **ProxySQL 3.0.11 rejects the mixed
-  per-column result formats pgx (Bifrost, Temporal) and lib/pq (Grafana) send** - `ERROR: per-column result formats are
-  not supported: all result columns must request the same format code (SQLSTATE 0A000)` - so all three crashed on
-  start. Fixed upstream in sysown/proxysql#6206 (merged 2026-09-29 into the `v3.0` branch) but **not in any release**
-  (latest is v3.0.11, 2026-08-27; Docker Hub has nothing newer). Re-try when a v3.0.x after that ships.
+- **ProxySQL (scaled to zero)**: why it was rolled back is in [ADR 0004](adr/0004-postgres-cnpg-with-pgbouncer.md). Its
+  configuration is in `apps/postgres/manifests/proxysql*.yaml` and `apps/proxysql-operator/`, switched off by a
+  `directory.exclude` in `apps/postgres/application.yaml`.
   - **To bring it back**: set `image.tag` in `apps/postgres/manifests/proxysql.yaml` to the fixed release; delete the
     `directory` block from `apps/postgres/application.yaml`; point the apps' hosts at `postgres-proxy` (the
     `postgres-pooler-rw`/`-ro` references in `apps/*/values.yaml`, `group_vars/all/cluster_secrets.yaml` and
@@ -1154,28 +702,17 @@ kubectl -n postgres get svc postgres-pooler-rw postgres-pooler-ro
 
 ## Local registry (Zot)
 
-An in-cluster OCI registry, [Zot](https://zotregistry.dev) (`apps/zot/`, namespace `zot`, **sync-wave 0** alongside Longhorn,
-chart `project-zot/zot`), doing two jobs:
+Why a pull-through cache with upstream fallback: [ADR 0005](adr/0005-zot-pull-through-cache.md).
 
-1. **A pull-through cache** for every registry the cluster pulls from - Docker Hub, `ghcr.io`, `quay.io`,
-   `registry.k8s.io`, `mirror.gcr.io` and `ecr-public.aws.com`. An image that moves between nodes is served from the LAN
-   rather than the internet, and Docker Hub's anonymous pull limit is hit far less often.
-2. **Home for images we build ourselves** because upstream's is not pullable - today the ProxySQL operator
-   (`localhost:30500/proxysql-operator`; upstream's package is private, [ProxySQL/proxysql-on-k8s#83](https://github.com/ProxySQL/proxysql-on-k8s/issues/83)).
+[Zot](https://zotregistry.dev) (`apps/zot/`, namespace `zot`, sync-wave 0) caches Docker Hub, `ghcr.io`, `quay.io`,
+`registry.k8s.io`, `mirror.gcr.io` and `ecr-public.aws.com`, and holds self-built images (the ProxySQL operator,
+`localhost:30500/proxysql-operator`).
 
-**How a pull works.** Each node's k3s is configured (`roles/k3s_registries`, below) to try Zot first for every one of those
-registries, and k3s always tries the real registry *last*:
-- *Hit*: Zot has the image, the node pulls it from `localhost:30500`.
-- *Miss*: Zot answers `404` immediately (`onDemandInBackground`), the node falls back to the real registry and pulls there as it
-  always did, and Zot fetches the image in the background - so the **next** pull anywhere in the cluster is a hit. The first pull
-  of anything is therefore never slower than before.
-- *Zot down, restarting, or its volume gone*: connection refused, the node falls back to the real registry. Nothing in the
-  cluster (Zot, Argo CD, Longhorn, k3s itself) depends on Zot to start, so it can always recover. Do **not** start k3s with
-  `--disable-default-registry-endpoint` - that removes the fallback.
+**How a pull works.** k3s on each node tries Zot first. On a miss Zot answers `404` at once, the node pulls from the real
+registry, and Zot fetches the image in the background so the next pull is a hit. If Zot is down, nodes pull upstream.
 
 **What is cached, and what is not.** Image pulls made by containerd on the nodes. Not cached: pulls Trivy makes itself when it
-scans an image, and anything referenced as `localhost:30500/...` (the self-built images - those have no upstream to fall back to).
-Mutable tags (`:latest`) would be served stale from the cache; none of the images in use today use one, so pin versions.
+scans an image, and anything referenced as `localhost:30500/...` (the self-built images - those have no upstream to fall back to). Pin versions ([ADR 0005](adr/0005-zot-pull-through-cache.md)).
 
 **Storage.** A 40Gi Longhorn volume (80Gi raw with Longhorn's two replicas), with dedupe and 6-hourly garbage collection.
 - *Sizing*: the 62 images running when this was set up are ~4.9GiB on disk (arm64), ~2.2GiB compressed. Zot's on-demand sync
@@ -1230,26 +767,20 @@ on each (or leave Zot as is - without the file nothing uses it). To drop only th
 ## Temporal
 
 [Temporal](https://temporal.io/) workflow orchestration, deployed via the official `temporal/temporal` Helm
-chart (`apps/temporal/`, chart repo `https://go.temporal.io/helm-charts`) with its bundled Cassandra/Elasticsearch/
-Postgres subcharts all disabled - it connects to the existing [Postgres cluster](#postgres-cloudnativepg)
-through `postgres-pooler-rw` instead of running its own datastore, the same "apps talk to the pool, never a
-database directly" pattern as everything else in this repo.
+chart (`apps/temporal/`, chart repo `https://go.temporal.io/helm-charts`) with its bundled datastore subcharts
+disabled. It uses the shared [Postgres](#postgres-cloudnativepg) and [OpenSearch](#logging-opensearch) clusters.
 
-- **Database/role**: `apps/postgres/manifests/temporal-database.yaml` creates a CNPG `DatabaseRole` named
-  `temporal` (password from the `temporal-db-credentials` Secret) and two CNPG `Database` resources it owns -
-  `temporal` and `temporal_visibility` - reconciled by the CloudNativePG operator against the `postgres`
-  `Cluster`, not hand-run SQL. See [Users/permissions](#postgres-cloudnativepg) above.
-- **Persistence**: both the `default` (workflow history/state) and `visibility` (search/list-workflows)
-  stores point at the same Postgres cluster via `postgres-pooler-rw.postgres.svc.cluster.local:5432`, using
-  the `postgres12_pgx` SQL driver - standard/SQL-backed visibility, not Elasticsearch, so there's no separate
-  search cluster to run or keep in sync. Since this reuses the existing poolers, Temporal adds no new
-  connection-pooling component of its own.
+- **Database/role**: `apps/postgres/manifests/temporal-database.yaml` creates the `temporal` role (Secret
+  `temporal-db-credentials`) and the `temporal` and `temporal_visibility` databases.
+- **Persistence**: workflow history and state are in Postgres through `postgres-pooler-rw` (`postgres12_pgx`).
+- **Visibility** (list and search workflows): the shared OpenSearch cluster, index `temporal_visibility_v1`, user
+  `temporal`, TLS without host verification (self-signed). The `temporal_visibility` database is no longer read, and
+  visibility records from before the move were not copied. List and search calls depend on OpenSearch being up.
 - **`numHistoryShards: 4`**: a one-way door - this value is baked into the schema on first deploy and cannot
   be changed later without standing up a new cluster. Set low deliberately for a homelab's workflow volume;
   revisit only via a rebuild if that ever changes.
 - **Web UI**: `web.enabled: true`, exposed via the Tailscale Operator like every other UI in this repo - see
-  [Exposing UIs via Tailscale Operator](#exposing-uis-via-tailscale-operator) and the Accessing Things table
-  in the main README. The frontend gRPC API itself (`temporal-frontend:7233`) is left reachable
+  [Exposing UIs via Tailscale Operator](#exposing-uis-via-tailscale-operator) . The frontend gRPC API itself (`temporal-frontend:7233`) is left reachable
   cluster-internally with no additional restriction, the same way the Postgres poolers are, since it's meant
   to be a general access point for future application workloads.
 - **Metrics**: all four server components (frontend/history/matching/worker) export native Prometheus
@@ -1377,8 +908,8 @@ image, publishing results as CRDs rather than needing a UI of its own.
   fix, no split-app needed.
 - **Prometheus metrics**: `metricsFindingsEnabled` (chart default `true`) plus `metricsVulnIdEnabled`/
   `metricsExposedSecretInfo`/`metricsConfigAuditInfo`/`metricsRbacAssessmentInfo` (chart default `false`,
-  turned on here - each adds real cardinality per upstream's own warning, revisit if vmsingle's memory
-  ever gets tight again). Dashboard: grafana.com ID 22010, which explicitly requires
+  turned on here - each adds real cardinality per upstream's own warning, revisit if VictoriaMetrics memory
+  gets tight). Dashboard: grafana.com ID 22010, which explicitly requires
   `metricsVulnIdEnabled: true` - confirmed this cluster's config satisfies that.
 - **Resources**: the controller's own `resources.limits.memory` is `512Mi`, not the original `256Mi` -
   confirmed live, OOMKilled (`exitCode: 137`) repeatedly on first deploy. Reconciling against every pod
@@ -1396,18 +927,15 @@ kubectl get vulnerabilityreport -n <namespace> -l trivy-operator.resource.name=<
 ## Open WebUI
 
 A self-hosted chat UI for LLMs ([open-webui/open-webui](https://github.com/open-webui/open-webui),
-`apps/open-webui/`, namespace `open-webui`). Its LLM backend is the in-cluster
-[Bifrost](#bifrost) gateway (`http://bifrost.bifrost.svc.cluster.local:8080/v1`), with no inference auth.
-Provider keys live in Bifrost, not here; there is no Ollama and nothing credential-bearing in git.
+`apps/open-webui/`, namespace `open-webui`). Its only LLM backend is the in-cluster
+[Bifrost](#bifrost) gateway (`http://bifrost.bifrost.svc.cluster.local:8080/v1`), with no inference auth. Provider
+keys live in Bifrost. The URL in `apps/open-webui/values.yaml` only seeds the first start; later changes are made in
+Admin Settings -> Connections.
 
-- **Chart**: the official `open-webui/open-webui` chart (`helm.openwebui.com`) - unlike Homepage/SearXNG/
-  WhoDB, this project does publish and maintain its own chart, so no `bjw-s-labs/app-template`
-  fallback was needed. Chart 17.0.0 is the first stable release (it used to publish only per-commit `-dev`
-  versions); its `image.tag` is still pinned explicitly (`v0.12.0`) rather than trusting the chart's `appVersion`.
-  Moving from 0.11.4 to 0.12.0 was done on a wiped database (the old one was dropped, not migrated).
+- **Chart**: the official `open-webui/open-webui` chart (`helm.openwebui.com`), with `image.tag` pinned in
+  `values.yaml`.
 - **Bundled subcharts off**: `ollama.enabled`/`pipelines.enabled` both default `true` in this chart (they
-  auto-install a local Ollama and a plugin middleware) - turned off here to match the no-backend scope
-  above. `websocket.manager` left as the in-memory default (`redis.enabled: false`) - only needed for
+  auto-install a local Ollama and a plugin middleware) - turned off here because Bifrost is the backend. `websocket.manager` left as the in-memory default (`redis.enabled: false`) - only needed for
   multi-replica websocket fan-out, and this is a single replica.
 - **Database**: `DATABASE_URL` points at the cluster's existing CloudNativePG Postgres, through
   `postgres-pooler-rw` - same "apps talk to the pool, never the database directly" pattern as Temporal
@@ -1423,21 +951,9 @@ Provider keys live in Bifrost, not here; there is no Ollama and nothing credenti
   Homepage's own `HOMEPAGE_ALLOWED_HOSTS` was (required for the app to run at all, not a provider API
   key). Wired via `extraEnvVars` + a pre-created Secret, seeded by the `k8s_secrets` bridge with a new
   `openwebui_secret_key` Vault variable - see [Secrets & Variables](#secrets--variables).
-- **Egress NetworkPolicy**: DNS + Postgres (`postgres-pooler-rw`, port 5432) - couldn't fully confirm or
-  rule out a startup update-check call in the time available, so this otherwise stays conservative rather
-  than guessing a broad `443` rule it might not need. Whichever LLM backend gets configured later (an
-  external API, or an in-cluster Ollama) will need its own egress rule added at that point regardless.
+- **Egress NetworkPolicy**: DNS, Postgres (5432) and Bifrost (8080).
 
-**One-time**: create the session-signing key and database password in Vault before first deploy:
-```bash
-openssl rand -hex 32
-ansible-vault encrypt_string --stdin-name <name>
-```
-Add:
-```yaml
-openwebui_secret_key: "<paste a generated value>"
-openwebui_db_password: "<paste another generated value>"
-```
+**Vault**: `openwebui_secret_key` and `openwebui_db_password` ([setup](../README.md#setup-one-time)).
 
 **Access it**: `https://chat.<tailnet>.ts.net` once the Tailscale Operator step below has synced.
 
@@ -1477,10 +993,9 @@ may linger - drop it with `DROP ROLE pgadmin;` as `postgres`. The old `pgadmin-d
 
 An OpenAI-compatible gateway in front of LLM providers (`apps/bifrost/`, namespace `bifrost`): one endpoint
 (`/v1`), a web UI for providers, keys, request logs and spend. Replaced LiteLLM. Deployed from Bifrost's official
-Helm chart (classic repo `https://maximhq.github.io/bifrost/helm-charts`, allowed in the AppProject). The chart
-requires an explicit image tag: `values.yaml` pins `image.tag` to `v2.2.5`, the latest gateway release - newer
-than the chart's own (stale) `appVersion` 1.5.12. The chart's generated `config.json` was validated against the
-current v2 schema (`https://www.getbifrost.ai/schema`); re-check that and re-pin both deliberately on bumps.
+Helm chart (`https://maximhq.github.io/bifrost/helm-charts`, allowed in the AppProject). The chart needs an explicit
+`image.tag`, pinned in `values.yaml`. On a bump, validate the generated `config.json` against
+`https://www.getbifrost.ai/schema`.
 
 - **Database**: the cluster's CloudNativePG Postgres through `postgres-pooler-rw`, database/role `bifrost`
   (`apps/postgres/manifests/bifrost-database.yaml`), for both the config store and the request-log store.
@@ -1496,18 +1011,18 @@ current v2 schema (`https://www.getbifrost.ai/schema`); re-check that and re-pin
 - **Egress NetworkPolicy**: DNS, 5432 to `postgres`, and 443 to anywhere outside the private ranges (provider
   APIs, pricing sync).
 - **Cache**: none. Bifrost's semantic cache needs a vector store with RediSearch, which the cluster's Redis does not have, so
-  there is no response cache (a former idle `bifrost-cache` was removed).
+  there is no response cache.
 
 **Use it**: open the UI, add a provider (e.g. Anthropic) with its API key, then point clients at
 `http://bifrost.bifrost.svc.cluster.local:8080/v1` or `https://bifrost.<tailnet>.ts.net/v1`.
 
-**Open WebUI** uses Bifrost as its only LLM backend (`openaiBaseApiUrl` in `apps/open-webui/values.yaml`,
-in-cluster URL, plus an egress rule); its API key is a placeholder. Those values only seed Open WebUI's
-connection on first start; afterwards edit it in Admin Settings -> Connections.
-
 **Access it**: `https://bifrost.<tailnet>.ts.net`.
 
 ## Flagsmith
+
+**Scaled to zero**: `replicacount: 0` for the API, frontend and task processor, with the Ingress and Homepage entry
+commented out. The Argo CD app, database and Secrets are kept. To bring it back, set the three counts to 1 and restore
+the Ingress and Homepage entry. The rest of this section describes it when running.
 
 [Flagsmith](https://github.com/Flagsmith/flagsmith) (`apps/flagsmith/`, namespace `flagsmith`): feature flags and remote
 config with a web UI, an admin API and an SDK API, so other services ask it instead of embedding flag logic. It replaced GO
@@ -1571,68 +1086,6 @@ paywalls load. Image `ghcr.io/everywall/ladder:v0.0.23` pinned by digest (arm64)
 - **Egress NetworkPolicy**: DNS and ports 80/443 to the internet only, with private ranges excluded (cluster, LAN, tailnet,
   link-local). Ladder fetches whatever URL it is given, so this stops it being aimed at an internal service.
 
-## Collision tracker
-
-Finds news reports of motor-vehicle collisions involving pedestrians, cyclists and other vulnerable road users, extracts
-structured facts with an LLM, merges reports of the same collision, and shows them on a map with trends and a review queue
-(`apps/collision-tracker/`, namespace `collision-tracker`). The application, its Helm chart, design and runbooks live in
-[joshdurbin/vulnerable_user_incident_tracking](https://github.com/joshdurbin/vulnerable_user_incident_tracking) (`docs/design.md`, `deploy/helm/collision-tracker`,
-`docs/runbooks/`); this repo only holds the Argo CD Application and its values (`apps/collision-tracker/`) plus the pieces
-that belong to the cluster.
-
-- **Pieces**: `api` (Go REST API), `worker` (Go Temporal workflows and activities), `crawler` (Python Temporal worker that
-  fetches and parses pages), `web` (nginx + React). Go and Python never call each other directly: they meet through
-  Temporal task queues.
-- **Postgres**: database `collisions`, role `collisions` (`apps/postgres/manifests/collisions-database.yaml`), through
-  `postgres-pooler-rw` (session mode, so pgx prepared statements are safe). It needs **PostGIS**, so the shared cluster
-  image (`apps/postgres/cluster/cluster.yaml`) is the CloudNativePG PostGIS variant: same PostgreSQL 18.6 and Debian 13,
-  plus the extension files. The `Database` resource creates `postgis`, `pg_trgm`, `btree_gist` and `pgcrypto` because the
-  role is not a superuser and PostGIS is not a trusted extension.
-- **Temporal**: namespace `collisions` with 72 h retention (the app's database is the system of record, so history is
-  disposable), and seven custom search attributes. A PreSync Job in the chart creates both, idempotently. Schedules (one per
-  discovery source, plus a daily retention job) are kept in step with the configured sources by a PostSync Job (and by the
-  admin UI whenever a source is saved) and keep any pause set in the Temporal UI.
-- **Sources**: none are compiled in. On every start the API checks whether its database has any source and, only if it has
-  none, loads a seed list (`COLLISION_SOURCES_SEED_FILE`; the image carries a starter set, `sources.seed` in the values
-  replaces it, `sources.seedFile: ""` turns seeding off) and creates their schedules. After that sources and search queries
-  are managed in the app's `/admin` page (admin token required) and the seed file is never read again. Deleting every source
-  and restarting the API seeds again.
-- **Search**: full-text search over incidents (the map page's search box) in the shared OpenSearch cluster, index
-  `collision-incidents-v1`. The index is derived from Postgres, so it needs no backup: a schedule in Temporal copies changed
-  incidents in every minute, and "Rebuild index" on the app's Admin page refills it. The `collision` OpenSearch user
-  (`apps/opensearch/manifests/users.yaml`) can touch only `collision-incidents*`; its password is derived from
-  `collisions_db_password` in `group_vars/all/cluster_secrets.yaml`, so there is no new Vault variable, but `make deploy-secrets`
-  must run before the first sync. The API and worker reach OpenSearch on `opensearch.opensearch:9200` over TLS (self-signed,
-  so no verification), allowed by the chart's NetworkPolicies. Set `search.enabled: false` to turn it off; the schedule is
-  removed on the next sync and the map's search box answers "search is not configured".
-- **LLM**: through Bifrost (`bifrost.bifrost:8080/v1`) with an OpenRouter provider. Add the provider and key in Bifrost's UI,
-  then set `llm.model` in `apps/collision-tracker/values.yaml`. The chart refuses to render until it is set.
-- **Network**: egress-only NetworkPolicies per component. The worker and crawler may reach public HTTP(S) but never private
-  ranges (a second layer behind the crawler's own SSRF guard); the API only reaches Postgres, Temporal and (for search) OpenSearch.
-- **Metrics and alerts**: `/metrics` on port 9100 of the api, worker and crawler, scraped by a `VMPodScrape`. The chart
-  also ships a `VMRule` (stalled pipeline, failing sources, queue backlog, API errors) and a Grafana dashboard
-  ConfigMap in `monitoring` (labelled for the Grafana sidecar).
-- **Images**: built by the app repo's CI and pushed to `ghcr.io/joshdurbin/vulnerable_user_incident_tracking/{collisionctl,crawler,crawler-render,web}` (`crawler-render` is only used when `render.enabled`). The nodes
-  pull through Zot, which must be able to read them: make the packages public or give Zot credentials. The Argo CD
-  AppProject lists the app repo as a source; if it is private, Argo CD needs a repository credential for it.
-
-**Secrets** (Vault variables in `group_vars/all/main.yaml`, seeded by `k8s_secrets` via `make deploy-secrets`):
-| Variable | Used for |
-|---|---|
-| `collisions_db_password` | the `collisions` Postgres role (also embedded in the app's connection URL Secret) |
-| `collisions_api_admin_token` | bearer token for review decisions and every `/admin` route (sources, queries, schedules); unset disables them |
-
-Generate each with `openssl rand -hex 32` and add with `ansible-vault encrypt_string '<value>' --name <variable>`.
-**Add both before `make deploy-secrets`**, or the play fails on an undefined variable.
-
-**Order of operations for a first deploy**: add the Vault variables and run `make deploy-secrets`; merge the PostGIS image
-change in a quiet window and wait for both Postgres instances to be healthy (`kubectl cnpg status postgres -n postgres`);
-add the OpenRouter provider in Bifrost; set `llm.model`; let Argo CD sync the Application. Keep most sources disabled at first
-and enable them as the pipeline proves itself (see the app's `docs/runbooks/deploy.md`).
-
-**Access**: `https://collisions.<tailnet>.ts.net` (Tailscale Ingress, tailnet only). Dashboard: Grafana, folder "Collision
-Tracker".
-
 ## Snowflake (Tor)
 
 A [Tor Snowflake](https://snowflake.torproject.org) proxy (`apps/snowflake/`, namespace `snowflake`) that lends a little
@@ -1675,21 +1128,8 @@ group is in that play).
 
 ## Availability and node maintenance
 
-**Goal**: mirror a managed cloud cluster. Any *one* node can be drained and rebooted with a plain
-`kubectl drain --ignore-daemonsets --delete-emptydir-data <node>` and nothing user-visible drops. The cluster
-does **not** have the spare capacity for more than one node out at a time, so the model assumes exactly one.
-(See [Node Maintenance](#node-maintenance) for the procedure.)
-
-**Rules the definitions follow** (apply them to anything new):
-- Anything on a request path that is stateless (or whose state is in Postgres/Redis) runs **2 replicas**, with
-  *required* pod anti-affinity on `kubernetes.io/hostname` and a **PodDisruptionBudget** (`maxUnavailable: 1`), so
-  a drain evicts one, waits for its replacement to be Ready, then continues. It needs a real **readiness probe**:
-  without one the replacement receives traffic before it can answer.
-- Stateful single-instance apps on an RWO volume can't run 2 replicas; they take a short blip while the pod and
-  its Longhorn volume move.
-- No `nodeSelector` unless the workload can't run elsewhere (OpenSearch: `pi5=true`). Volumes are Longhorn, so
-  pods are free to move; only Longhorn's *replica data* is pinned (`storage=true`: `rpi-5-1`, `rpi-5-5`).
-- No special-casing in maintenance tooling: whether a drain is safe is decided by the resources' own budgets.
+The model and the rules for new workloads: [ADR 0007](adr/0007-one-node-at-a-time-availability-model.md). Procedure:
+[Node Maintenance](#node-maintenance).
 
 **What happens when one node is drained** (config in parentheses):
 | Component | Behaviour |
@@ -1700,16 +1140,14 @@ does **not** have the spare capacity for more than one node out at a time, so th
 | PgBouncer poolers (rw, ro) | 2 each on different nodes + PDB |
 | Longhorn | `nodeDrainPolicy: block-if-contains-last-replica`: a node can be drained while every volume has a second healthy replica; Longhorn refuses a second concurrent node. CSI controllers run 2 replicas |
 | Blocky (LAN DNS) | 1 replica: a drain reschedules it, ~10-30s gap in which LAN DNS is down (accepted; flip to 2 replicas with anti-affinity + a PDB to remove it). Updates start the new pod first (`RollingUpdate`, surge 1) and it is readiness-gated |
-| VictoriaMetrics (vminsert, vmstorage, vmselect, vmagent) | 2 of each on different nodes + PDBs; vmstorage holds a full copy per pod (`replicationFactor: 2`), vmagents scrape independently and are de-duplicated. Ingestion and queries continue with either node out |
+| VictoriaMetrics | Ingestion and queries continue with either node out ([ADR 0012](adr/0012-victoriametrics-metrics-store.md)) |
 | Tailscale ingress proxies | 2, required anti-affinity + PDB |
 | Redis caches (2 clusters) | master/replica and the 3 sentinels each on different nodes, PDB `maxUnavailable: 1` (keeps sentinel quorum) |
-| Flagsmith | 1 replica of each piece (API, frontend, task processor); readiness-probed |
 | shairport-sync (audio node) | 1 replica, only schedulable on `rpi-3bplus-1`; a drain of that node stops AirPlay until it returns |
 | Bifrost, Homepage | 1 replica each (stateless - state is in Postgres/Redis); a drain reschedules them, gaps of roughly 1-2 min, 30-90s and 10-30s (Pi start-up, plus an image pull on a node that hasn't run them) |
 
 **Accepted blips** (single replica by design; recover when the pod reschedules, typically under a minute or two):
-Blocky, Bifrost and Homepage, Open WebUI and WhoDB (RWO volume), SearXNG, Temporal (all services), (OpenSearch runs two data nodes with a replica of every index, as do Grafana, vmalert and Alertmanager),
-Alertmanager (Vector buffers or retries), vmalert, Argo CD, and the other
+Blocky, Bifrost and Homepage, Open WebUI and WhoDB (RWO volume), SearXNG, Temporal (all services), Argo CD, and the other
 operators. None are on a path that other workloads need to keep running.
 
 **Known gaps** (not yet addressed):
@@ -1721,8 +1159,6 @@ operators. None are on a path that other workloads need to keep running.
   A stable endpoint (kube-vip / a DNS name over all three servers) would fix this.
 - **LAN DNS clients** should be given at least two node IPs: Blocky is reachable on every node IP, and a rebooting
   node's IP stops answering.
-- While a storage node (`rpi-5-1`/`rpi-5-5`) is out, every Longhorn volume has one replica until it returns.
-- Control plane: `rpi-5-1/2/3` are the etcd members; one at a time keeps quorum (2 of 3).
 - **Not yet verified on the live cluster**: the real write-outage time when the primary's node is drained. Test:
   run a write loop through `postgres-pooler-rw`, drain the primary's node, and measure the gap.
 
@@ -1762,69 +1198,21 @@ kubectl -n $NS exec redis-sentinels-sentinel-0 -- redis-cli -p 26379 sentinel fa
 # Crash simulation instead: delete the master pod
 kubectl -n $NS delete pod $(kubectl -n $NS get pods -l app=$CACHE,redis-role=master -o name | cut -d/ -f2)
 ```
-After a few seconds the `redis-role=master` label and `get-master-addr-by-name` point at the other pod. Blocky and
-SearXNG discover the new master through Sentinel; the others use the operator-maintained `<name>-master`
-Service. They need no change. Check `sentinel master $CACHE` shows `num-slaves 1` once the old master has rejoined as the
+After a few seconds the `redis-role=master` label and `get-master-addr-by-name` point at the other pod. Blocky
+discovers the new master through Sentinel and SearXNG follows the `searxng-cache-master` Service; neither needs a
+change. Check `sentinel master $CACHE` shows `num-slaves 1` once the old master has rejoined as the
 replica.
 
 ## Exposing UIs via Tailscale Operator
 
-Reaches Grafana, Alertmanager, the VictoriaMetrics UI, the Longhorn UI, Blocky's `/metrics`, SearXNG, the Argo CD
-UI, and Homepage (a dashboard linking to all of them) privately from any device signed into your tailnet
-(e.g. the Tailscale app on your phone) — no VPN
-config, no port-forwarding, valid HTTPS. This is **not** Funnel — nothing here is reachable from the public
-internet, only from devices in your own tailnet. **The operator install, ProxyGroup, and per-service
-Ingresses now live in this repo's `apps/` directory** (`apps/tailscale-operator/`, see [GitOps (Argo CD)](#gitops-argo-cd)) — this
-repo's only remaining job is seeding the OAuth credentials Secret.
+What is exposed, and the exceptions: [ADR 0011](adr/0011-cluster-internal-by-default-tailnet-for-access.md).
+The operator, ProxyGroup and Ingresses are in `apps/tailscale-operator/`; Ansible only seeds the OAuth Secret.
 
-This is a different thing from the [Tailscale Integration](#tailscale-integration-optional) section
-below: that one installs the Tailscale *client* on each Pi node itself (node-level VPN/SSH access).
-This one runs the Tailscale *Kubernetes Operator* as an in-cluster pod (`apps/tailscale-operator/`), which
-creates tailnet-only HTTPS ingress for specific services — distinct from `roles/tailscale`.
+This is the in-cluster operator; the Tailscale client on each node is covered in the [tailscale role](../roles/tailscale/README.md).
 
 ### One-time tailnet setup (do this before deploying)
 
-1. **Create an OAuth client** — Tailscale admin console → Settings → OAuth clients → Generate. Grant
-   `write` scope for **Services**, **Devices Core**, and **Keys / Auth Keys**, tagged `tag:k8s-operator`.
-
-2. **Add ACL tags** — Settings → Access Controls, merge this into your policy:
-   ```json
-   "tagOwners": {
-     "tag:k8s-operator": [],
-     "tag:k8s": ["tag:k8s-operator"]
-   }
-   ```
-
-3. **Add ACL auto-approvers for Services** — merge this too, into the same policy file. This is a
-   **separate block from `tagOwners` above and easy to miss** — without it, the operator successfully
-   registers each UI as a [Tailscale Service](https://tailscale.com/kb/1483/services) (it'll show up in
-   `tailscale service list`), but the service is never actually approved to serve traffic: the hostname
-   never resolves, and the proxy's own `tailscale cert <hostname>` fails with
-   `invalid domain "...": must be one of [...]`. This is exactly the failure mode you'll hit if you skip
-   this step:
-   ```json
-   "autoApprovers": {
-     "services": {
-       "tag:k8s": ["tag:k8s"]
-     }
-   }
-   ```
-   (ProxyGroup pods are tagged `tag:k8s` by default, and the Services they advertise inherit that tag —
-   this line says "a device tagged tag:k8s is auto-approved to advertise a Service tagged tag:k8s.")
-
-4. **Enable HTTPS Certificates** — Settings → enable "HTTPS Certificates" (required for valid `.ts.net`
-   HTTPS certs).
-
-5. **Store the OAuth credentials in Vault** — never paste the client secret into a chat session or
-   commit it in plaintext:
-   ```bash
-   ansible-vault encrypt_string --stdin-name <name>
-   ```
-   Add:
-   ```yaml
-   tailscale_oauth_client_id: "<your client ID>"
-   tailscale_oauth_client_secret: "<your client secret>"
-   ```
+Follow the [Terraform guide](../terraform/tailscale/README.md) and seed the operator credentials during [setup](../README.md#setup-one-time). The policy must auto-approve services advertised by `tag:k8s`. Without approval the operator can register a service whose hostname never resolves.
 
 ### Deploying
 
@@ -1857,7 +1245,7 @@ hostname shown there):
 | Open WebUI | `https://chat.<tailnet>.ts.net` |
 | WhoDB | `https://whodb.<tailnet>.ts.net` |
 | Bifrost | `https://bifrost.<tailnet>.ts.net` |
-| Flagsmith | `https://flags.<tailnet>.ts.net` |
+| Flagsmith | scaled to zero (Ingress disabled) |
 | Ladder (paywall-bypass proxy) | `https://ladder.<tailnet>.ts.net` |
 
 Confirmed working from a phone with the Tailscale app active. If you test from a **Mac terminal or
@@ -1881,8 +1269,6 @@ broken — there's a known, unrelated local-resolver quirk that can affect just 
   `helm template`) at a `ingress-proxies-metrics` Service, scraped by `manifests/vmservicescrape.yaml`. No
   compatible Grafana dashboard exists - the one candidate found (24177) polls the Tailscale *admin API*,
   a different data source entirely, and would just show empty panels.
-- To make a specific one of these public (Funnel, not tailnet-only), add the annotation
-  `tailscale.com/funnel: "true"` to that service's Ingress — deliberately not done here by default.
 
 ### Troubleshooting
 
@@ -1898,7 +1284,7 @@ kubectl -n monitoring get ingress grafana -o yaml             # check .metadata.
 device, or `kubectl -n tailscale exec ingress-proxies-0 -c tailscale -- tailscale service list`) shows
 the hostname with a real IP, but the hostname never resolves and the proxy's own
 `tailscale cert <hostname>` fails with `invalid domain "...": must be one of [...]`. This means the
-`autoApprovers.services` ACL block (above) is missing or wasn't saved before the Ingress was created.
+`autoApprovers.services` block (`terraform/tailscale/policy.hujson`) is missing or wasn't saved before the Ingress was created.
 Add it, then restart the proxy pods to force them to pick up the new authorization immediately rather
 than wait for their own poll cycle:
 ```bash
@@ -1919,131 +1305,12 @@ If an Ingress never gets a tailnet hostname at all (not even a pending Service r
 operator's logs for OAuth/ACL errors first — the most common cause is the `tag:k8s-operator`/`tag:k8s`
 `tagOwners` entries not being present yet.
 
-## Tailscale Integration (Optional)
-
-Tailscale is a zero-config VPN built on WireGuard that securely connects nodes over the internet. This
-installs the Tailscale *client* directly on each Pi's OS for node-level SSH/VPN access — distinct from the
-Tailscale *Kubernetes Operator* (`apps/tailscale-operator/`) that exposes in-cluster UIs; see
-[Exposing UIs via Tailscale Operator](#exposing-uis-via-tailscale-operator) for that one.
-
-### One-time setup (before first deploy)
-
-Uses a **dedicated** OAuth client, deliberately separate from the one `apps/tailscale-operator/` uses for
-the in-cluster operator — least-privilege, so a leaked node-join credential can't also act as the
-Kubernetes operator:
-
-1. Tailscale admin console → Settings → OAuth clients → Generate. `write` scope for **Auth Keys** only.
-   Tag: `tag:pi-node`.
-2. Settings → Access Controls, merge in: `"tagOwners": { "tag:pi-node": [] }`
-3. `ansible-vault encrypt_string --stdin-name <name>`, add `tailscale_node_oauth_client_id` and
-   `tailscale_node_oauth_client_secret`.
-
-### Installation
-
-```bash
-ansible-playbook site.yml -i inventory.dist --ask-vault-pass --tags tailscale
-```
-
-Or just run `make deploy` — it's part of the full playbook now.
-
-**Deployed to:** Pi 3B+, Pi 4B and Pi 5 instances (`hosts: pi4,pi5,pi3` in `site.yml`) - every node in this
-cluster's inventory.
-
-### Configuration
-
-Nodes join the tailnet automatically — no manual step needed. On every run, the role checks
-`tailscale status --json` first; if a node isn't already connected, it exchanges the OAuth credentials
-above for an API token, mints a one-time auth key (tagged `tag:pi-node`, expiring in 5 minutes), and runs
-`tailscale up --authkey=... --hostname={{ inventory_hostname }}` — see `roles/tailscale/README.md` for the
-full mechanics. Already-connected nodes skip this entirely, so routine `make deploy` runs don't mint new
-keys.
-
-### Verify Connection
-
-```bash
-sudo tailscale status
-```
-
-Output shows:
-```
-    rpi-4b-1 linux-arm64 100.x.x.x active; idle 2m58s
-    rpi-4b-2 linux-arm64 100.x.x.y active; idle 3m1s
-```
-
-### Usage
-
-```bash
-# SSH via Tailscale IP (from any device on your Tailscale network)
-ssh ansible@100.x.x.x
-
-# Or by name
-ssh ansible@rpi-4b-1
-
-# Check status
-sudo tailscale status
-
-# Disable temporarily
-sudo tailscale down
-
-# Re-enable
-sudo tailscale up
-```
-
-### Advanced: Subnet Router
-
-Route your home network through a Tailscale node:
-
-```bash
-sudo tailscale up --advertise-routes=192.168.1.0/24
-```
-
-Then approve the route in Tailscale admin panel.
-
-### Advanced: Exit Node
-
-Route internet traffic through a Tailscale node:
-
-```bash
-sudo tailscale up --advertise-exit-node
-```
-
-Then select it in Tailscale settings.
-
-### Security
-
-- **Encryption**: All traffic encrypted with WireGuard
-- **Authentication**: Uses your Tailscale account
-- **ACLs**: Control access via Tailscale admin panel
-- **Free Tier**: Up to 100 devices at no cost
-
-### Troubleshooting
-
-```bash
-# Check service status
-sudo systemctl status tailscaled
-
-# View logs
-sudo journalctl -u tailscaled -f
-
-# Restart
-sudo systemctl restart tailscaled
-
-# Logout (remove from network)
-sudo tailscale logout
-```
-
 ## Cluster Configuration
 
 ### K3S Version
 
-Edit `group_vars/k3s_cluster/k3s.yaml` (shared by every server + agent node):
-
-```yaml
-k3s_version: v1.36.5+k3s1
-k3s_release_channel: stable
-```
-
-Check available versions: https://github.com/k3s-io/k3s/releases
+`k3s_version` and `k3s_release_channel` are in `group_vars/k3s_cluster/k3s.yaml`. Releases:
+https://github.com/k3s-io/k3s/releases
 
 ### K3S Join Token
 
@@ -2071,33 +1338,7 @@ Update `inventory.dist` if your network differs.
 
 ### Secrets & Variables
 
-- **Encrypted with Vault**: `group_vars/all/main.yaml` — `k3s_join_token`, `tailscale_oauth_client_id`,
-  `tailscale_oauth_client_secret` (used by `apps/tailscale-operator/`), `tailscale_node_oauth_client_id`,
-  `tailscale_node_oauth_client_secret` (used by `roles/tailscale` to join nodes to the tailnet -
-  deliberately a separate OAuth client from the operator's), `searxng_secret_key`,
-  `searxng_metrics_password` (SearXNG's own `open_metrics` Basic Auth password - see [Search
-  (SearXNG)](#search-searxng) - only the password is ever checked, there's no real "username" behind
-  it), `temporal_db_password` (used by both `apps/postgres/manifests/temporal-database.yaml` and
-  `apps/temporal/` - see [Temporal](#temporal)), `opensearch_admin_password` (used by `apps/opensearch/`
-  - unlike Grafana's admin login, this one is a real, actively-used credential, since the OpenSearch
-  Kubernetes Operator makes auth mandatory on the cluster itself; min 8 chars, upper, lower, digit,
-  special char - see [Logging](#logging-opensearch)), `openwebui_secret_key` (signs Open WebUI's session
-  cookies, `WEBUI_SECRET_KEY` - not an LLM-provider credential; no API key for any backend lives in this
-  repo at all, that's configured through Open WebUI's own Settings UI after it's running), and
-  `openwebui_db_password` (used by both `apps/postgres/manifests/open-webui-database.yaml` and
-  `apps/open-webui/` - same pattern as `temporal_db_password`, see [Open WebUI](#open-webui)). The first
-  pair never appear in `apps/` — see [GitOps (Argo CD)](#gitops-argo-cd)'s "Secrets bridge"; the
-  node-join pair are consumed directly by `roles/tailscale` and never touch `apps/` either.
-- **Unencrypted**: All other group_vars and host_vars
-
-To rotate secrets:
-
-`group_vars/all/main.yaml` is not an encrypted file but plain YAML with a separately encrypted value per secret, so there is no
-whole-file `encrypt`/`decrypt`/`rekey`. Change one secret by encrypting the new value and pasting it over the old block:
-
-```bash
-printf '%s' '<new value>' | ansible-vault encrypt_string --stdin-name <name>
-```
+See the [setup guide](../README.md#setup-one-time) for inline Vault encryption and the [cluster mappings](../group_vars/all/cluster_secrets.yaml) for consumers. To update a seeded value, replace its encrypted block and run `make deploy-secrets`. Host-only values take effect through their consuming role.
 
 To change the vault PASSWORD itself, decrypt every value with the old one and re-encrypt it with the new one (each is its own block).
 
@@ -2186,9 +1427,6 @@ helm upgrade <release> <chart-ref> -n <namespace> -f /tmp/<release>-values.yaml
 ### Ansible Vault Password Errors
 
 ```bash
-# Decrypt to view
-ansible localhost -e @group_vars/all/main.yaml --ask-vault-pass -m debug -a var=<name> --vault-password-file=<your-password-file>
-
 ansible localhost -e @group_vars/all/main.yaml --ask-vault-pass -m debug -a var=<name>
 ```
 

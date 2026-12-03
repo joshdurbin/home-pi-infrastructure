@@ -36,7 +36,8 @@ spec:
   # arm64); the tag is kept so the version stays readable. To upgrade, change both -
   # `crane digest ghcr.io/cloudnative-pg/postgresql:<tag>` gives the new digest.
   #
-  # This is the PostGIS variant of that image (apps/collision-tracker needs PostGIS): the same
+  # This is the PostGIS variant of that image (nothing needs PostGIS any more; move back to the plain
+  # postgresql image once the old `collisions` database has been dropped): the same
   # PostgreSQL 18.6 on the same Debian 13 base (so C collation and glibc are unchanged and no
   # index is affected), plus the PostGIS 3.6 extension files. Nothing existing uses PostGIS;
   # it only adds files. Changing this image rolls the instances one at a time (replica first,

@@ -4,9 +4,7 @@ A small language model served at `http://llm.llm.svc.cluster.local:8080/v1` (Ope
 `/v1/completions`, `/health`, `/metrics`). Model: `Qwen/Qwen2.5-1.5B-Instruct-GGUF`, 4-bit `Q4_K_M` (1.04 GiB), downloaded
 from Hugging Face on first start into a node-local volume.
 
-**Not deployed until pushed.** `llm` also has to be an allowed destination namespace in the Argo CD project:
-`roles/argocd/templates/appproject.yaml.j2` has it now, so run `make deploy-argocd` (or add it to the live `home-pi`
-AppProject by hand) before the first sync.
+The configured replica count is zero. The Service and model PVC remain while inference is offline.
 
 ## Why llama.cpp
 
@@ -40,6 +38,8 @@ Other knobs, in order of effect on memory: `--ctx-size` (KV cache is allocated u
 ~60 MB at 8-bit), `--parallel` (each extra slot needs its own), `--batch-size`/`--ubatch-size` (scratch buffers).
 
 ## Re-running the comparison
+
+Set `controllers.main.replicas` to 1 in [values.yaml](values.yaml), sync through Argo CD and wait for the model pod to become Ready before port-forwarding. Restore the previous replica count after benchmarking.
 
 ```bash
 kubectl -n llm port-forward svc/llm 8080:8080 &
