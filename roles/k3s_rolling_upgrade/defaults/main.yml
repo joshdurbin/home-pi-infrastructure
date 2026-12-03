@@ -19,6 +19,10 @@ k3s_rolling_upgrade_longhorn_delay: 10
 # k3s_upgrade role rewrites /etc/rancher/k3s/config.yaml and restarts k3s whatever the version.
 k3s_reconfigure: false
 
+# Secrets are re-encrypted (new key) only when `make reconfigure-k3s` turns encryption on. Set true
+# (-e k3s_rotate_secrets=true) to force it, e.g. to finish a run that aborted before rotating.
+k3s_rotate_secrets: false
+
 # The etcd snapshot taken before anything is touched, kept on the first server in
 # /var/lib/rancher/k3s/server/db/snapshots/.
 k3s_rolling_upgrade_snapshot_name: "pre-{{ k3s_version | regex_replace('[^A-Za-z0-9.]', '-') }}"

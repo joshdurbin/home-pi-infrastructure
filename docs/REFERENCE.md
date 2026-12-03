@@ -1370,7 +1370,7 @@ ansible-playbook site.yml -i inventory.dist --ask-vault-pass --limit 'rpi-4b-*'
 make upgrade-k3s    # = ansible-playbook upgrade-k3s.yml -i inventory.dist --ask-vault-pass (roles/k3s_rolling_upgrade)
 # Server settings (group_vars/server/main.yaml: disable traefik, secrets encryption, control-plane
 # metrics): after changing them, `make reconfigure-k3s` restarts the servers one at a time and, with
-# secrets-encryption on, re-encrypts the Secrets already stored in etcd.
+# secrets-encryption newly turned on, re-encrypts the Secrets already stored in etcd.
 # Checks the cluster is healthy, takes an etcd snapshot, then upgrades the servers and the
 # agents ONE node at a time, waiting for each to be Ready on the new version and for Longhorn
 # to be healthy again; stops if a node doesn't come back; skips nodes already on the target

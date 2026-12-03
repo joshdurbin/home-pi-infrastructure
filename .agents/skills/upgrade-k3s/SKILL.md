@@ -15,9 +15,15 @@ with a pre-upgrade etcd snapshot; it waits for Ready on the new version and for 
 For a plan or review, report the target, compatibility and preflight findings, then stop.
 
 3. Edit `k3s_version`, commit and push to master, then run `make upgrade-k3s` (asks for the Vault password and a confirmation).
-4. Server setting changes (`group_vars/server/main.yaml`) use `make reconfigure-k3s` instead: rolling server restart, then re-encrypts Secrets if encryption is on.
+4. Server setting changes (`group_vars/server/main.yaml`) use `make reconfigure-k3s` instead: rolling server restart. Secrets are re-encrypted (new key) only if that run turns encryption on; a version upgrade never rotates. If such a run aborts before rotating, re-run with `-e k3s_rotate_secrets=true`.
 5. Post-checks: all nodes `Ready` on the new version, Longhorn volumes healthy, Argo CD apps healthy, CoreDNS sinkhole still active
    (k3s may reset CoreDNS config or replicas on upgrade; see `apps/k3s-addons`), then hard-refresh Argo CD.
+
+## "no matching key was found for the provided AES transformer"
+
+The servers hold different Secret keys: one rotated and the others have not restarted. Check `sudo k3s secrets-encrypt status`
+on each. Take a snapshot (`sudo k3s etcd-snapshot save`), then `sudo systemctl restart k3s` on each server that did **not**
+rotate, one at a time, until `kubectl --server=https://<ip>:6443 get secrets -A -o name` works and the hashes match.
 
 WARNING: never upgrade two nodes at once; the cluster only tolerates one node out (ADR 0007). The API endpoint is pinned to `rpi-5-1`: expect kubectl from the laptop to fail while it is down.
 

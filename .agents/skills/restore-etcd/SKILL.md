@@ -16,6 +16,8 @@ rewinds all cluster state to the snapshot.
   upgrade playbook adds a `pre-<version>` one on the first server. None is copied off the cluster.
 - Secrets encryption is on (`group_vars/server/main.yaml`). Restore needs the same server token (Vault
   `k3s_join_token`).
+- The Secret key was rotated on 2026-12-02 22:21 PST. Snapshots from before and after use different keys, and the key
+  `k3s_secrets_seed` writes on a rebuild is the old one.
 
 ```bash
 sudo k3s etcd-snapshot ls        # on each server

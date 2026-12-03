@@ -57,6 +57,21 @@
   ansible.builtin.include_tasks: longhorn_healthy.yml
   when: k3s_rolling_upgrade_pending | length > 0
 
+# Read BEFORE any restart: afterwards a server that just gained the flag reports Enabled too.
+- name: Read the secrets-encryption status
+  ansible.builtin.command: k3s secrets-encrypt status
+  register: k3s_rolling_upgrade_enc_before
+  changed_when: false
+  check_mode: false
+
+- name: Decide whether to re-encrypt Secrets afterwards
+  ansible.builtin.set_fact:
+    k3s_rolling_upgrade_rotate: >-
+      {{ (k3s_rotate_secrets | bool)
+         or ((k3s_reconfigure | bool)
+             and 'secrets-encryption: true' in (server_config_yaml | default(''))
+             and 'Encryption Status: Disabled' in k3s_rolling_upgrade_enc_before.stdout) }}
+
 # A restore point, taken on the first server. k3s also snapshots every 12 hours on its
 # own; this one is labelled with the version it precedes.
 - name: Take an etcd snapshot

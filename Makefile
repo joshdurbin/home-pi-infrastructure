@@ -26,7 +26,7 @@ help:
 	@echo "  make     Print the Terraform-managed OAuth client IDs/secrets (to paste into ansible-vault)"
 	@echo "  make upgrade-os           Full apt dist-upgrade on every node (not part of make deploy; may need reboots)"
 	@echo "  make upgrade-k3s          Rolling k3s upgrade to k3s_version, one node at a time (etcd snapshot first)"
-	@echo "  make reconfigure-k3s      Apply group_vars/server/main.yaml to the servers (rolling restart, then re-encrypt Secrets)"
+	@echo "  make reconfigure-k3s      Apply group_vars/server/main.yaml to the servers (rolling restart; re-encrypt Secrets if newly enabled)"
 	@echo "  make deploy-registries    Point each node at the Zot pull-through cache (restarts k3s, one node at a time)"
 	@echo "  make build-proxysql-operator  Build the ProxySQL operator image and push it to the in-cluster Zot"
 	@echo ""

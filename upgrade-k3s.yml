@@ -9,8 +9,8 @@
 #
 # Bump k3s_version, then:  make upgrade-k3s
 # After changing group_vars/server/main.yaml (k3s server settings) instead:  make reconfigure-k3s
-# which also restarts the servers one at a time on the same version and, if secrets-encryption is
-# on, re-encrypts the stored Secrets.
+# which also restarts the servers one at a time on the same version and, if that turns
+# secrets-encryption on, re-encrypts the stored Secrets.
 # (skip the prompt with:   ansible-playbook upgrade-k3s.yml -i inventory.dist --ask-vault-pass -e k3s_upgrade_confirm=yes ...)
 
 - name: Confirm
@@ -68,8 +68,8 @@
         name: k3s_rolling_upgrade
         tasks_from: postflight.yml
 
-# Secrets encryption: with the flag on every server (make reconfigure-k3s), re-encrypt what is stored
-# and have each server reload the keys. Skipped unless server_config_yaml turns it on.
+# Secrets encryption: when `make reconfigure-k3s` has just turned it on, re-encrypt what is stored
+# and have every server reload the keys. A version upgrade never rotates (see preflight.yml).
 - name: Re-encrypt stored Secrets
   hosts: server[0]
   become: true
@@ -79,7 +79,7 @@
       ansible.builtin.include_role:
         name: k3s_rolling_upgrade
         tasks_from: secrets_rotate.yml
-      when: "'secrets-encryption: true' in (server_config_yaml | default(''))"
+      when: k3s_rolling_upgrade_rotate | bool
 
 - name: Reload the keys, one server at a time
   hosts: server
