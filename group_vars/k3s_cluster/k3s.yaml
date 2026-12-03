@@ -2,7 +2,7 @@
 # Was previously duplicated verbatim in group_vars/server/k3s.yaml and
 # group_vars/agent/k3s.yaml - k3s_cluster (server + agent) is the right
 # scope, since every k3s node needs identical values here.
-k3s_version: v1.36.5+k3s1
+k3s_version: v1.36.7+k3s1
 k3s_release_channel: stable
 # The first server's LAN address, whatever name the inventory reaches it by (bare hostnames, tailnet
 # names or IPs). Prefer the address from its gathered facts (the default-route interface, i.e. the
