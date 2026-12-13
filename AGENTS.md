@@ -60,5 +60,5 @@ Vault commands use `ansible-vault encrypt_string`, not `edit`/`view`.
 - Longhorn data replicas live only on `storage=true` nodes (`rpi-5-1`, `rpi-5-5`); verify with `kubectl get nodes -L storage`. PVCs are
   network-bound ([ADR 0003](docs/adr/0003-longhorn-storage-on-two-pi5-nodes.md)).
 - Argo CD excludes Endpoints; use `VMStaticScrape` for control-plane metrics.
-- OOMKilled on Pi workloads is common after outages (vminsert, vmstorage, Trivy, Flagsmith task processor): raise memory first.
+- OOMKilled on Pi workloads is common after outages (vminsert, vmstorage, Trivy): raise memory first.
 - Longhorn `defaultSettings` apply only on first install; patch live settings for existing clusters.

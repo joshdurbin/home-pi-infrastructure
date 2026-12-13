@@ -94,8 +94,6 @@ On your machine you need Ansible 2.13+ and SSH access to every node as `ansible`
    pgadmin_db_password: "<output of: openssl rand -hex 32>"   # the WhoDB Postgres login (name kept from an earlier tool)
    litellm_salt_key: "<output of: openssl rand -hex 24>"        # Bifrost's encryption key is derived from this; never change once set
    litellm_db_password: "<output of: openssl rand -hex 32>"     # Bifrost's DB password (name kept until renamed in the vault)
-   flagsmith_db_password: "<output of: openssl rand -hex 32>"
-   flagsmith_django_secret_key: "<output of: openssl rand -hex 32>"
    # LLM provider keys are added in Bifrost's UI, not here (see docs/REFERENCE.md#bifrost)
    ```
 

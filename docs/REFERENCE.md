@@ -28,7 +28,6 @@ Day-to-day procedures are in the [operations guide](OPERATIONS.md). Use the [set
 - [WhoDB](#whodb)
 - [Bifrost](#bifrost)
 - [MCP gateway (agent access)](#mcp-gateway-agent-access)
-- [Flagsmith](#flagsmith)
 - [Ladder](#ladder)
 - [Snowflake (Tor)](#snowflake-tor)
 - [Audio node and shairport-sync](#audio-node-and-shairport-sync)
@@ -80,7 +79,7 @@ home-pi-infrastructure/
 │   ├── cloudnative-pg, proxysql-operator (ProxySQL, scaled to zero), zot, postgres, temporal
 │   ├── redis-operator, redis-operator-metrics, redis
 │   ├── blocky, searxng, homepage, whodb
-│   ├── bifrost, open-webui, flagsmith
+│   ├── bifrost, open-webui
 │   ├── shairport-sync, snowflake
 │   ├── descheduler, trivy-operator
 │   ├── gateway-api, agentgateway, toolhive, mcp (the MCP gateway, see MCP gateway below)
@@ -640,8 +639,7 @@ the poolers; there is no external exposure.
   `directory.exclude` in `apps/postgres/application.yaml`.
   - **To bring it back**: set `image.tag` in `apps/postgres/manifests/proxysql.yaml` to the fixed release; delete the
     `directory` block from `apps/postgres/application.yaml`; point the apps' hosts at `postgres-proxy` (the
-    `postgres-pooler-rw`/`-ro` references in `apps/*/values.yaml`, `group_vars/all/cluster_secrets.yaml` and
-    `apps/flagsmith/`); remove `pooler-*.yaml` once it is verified; `make deploy-secrets`.
+    `postgres-pooler-rw`/`-ro` references in `apps/*/values.yaml`, `group_vars/all/cluster_secrets.yaml`); remove `pooler-*.yaml` once it is verified; `make deploy-secrets`.
   - **Design, as built**: one `ProxySQLCluster` `postgres-proxy` (2 pods, no PVC) on port 5432 behind one Service;
     read/write split per *user* (hostgroup 0 = `postgres-rw`, 1 = `postgres-ro`; only `whodb` defaults to 1; no query
     rules); user passwords read from the existing `*-db-credentials` Secrets; backend TLS to CNPG's CA
@@ -985,57 +983,6 @@ Helm chart (`https://maximhq.github.io/bifrost/helm-charts`, allowed in the AppP
 
 **Access it**: `https://bifrost.<tailnet>.ts.net`.
 
-## Flagsmith
-
-**Scaled to zero**: `replicacount: 0` for the API, frontend and task processor, with the Ingress and Homepage entry
-commented out. The Argo CD app, database and Secrets are kept. To bring it back, set the three counts to 1 and restore
-the Ingress and Homepage entry. The rest of this section describes it when running.
-
-[Flagsmith](https://github.com/Flagsmith/flagsmith) (`apps/flagsmith/`, namespace `flagsmith`): feature flags and remote
-config with a web UI, an admin API and an SDK API, so other services ask it instead of embedding flag logic. It replaced GO
-Feature Flag. Deployed from the project's own Helm chart (`flagsmith/flagsmith` 0.85.0, app 2.286.0), which already wires
-the pieces below.
-
-- **Pieces**: `flagsmith-api` (Django; a `migrate-db` init container runs migrations on every start), `flagsmith`
-  (the frontend, which proxies `/api/*` to the API), and `flagsmith-task-processor` (async work such as webhooks). One
-  replica each - flip `replicacount` in `values.yaml` if SDK traffic must survive a drain.
-- **Storage**: Postgres. Database `flagsmith`, role `flagsmith` (`apps/postgres/manifests/flagsmith-database.yaml`), reached
-  through `postgres-pooler-rw`. No Redis and no InfluxDB. The chart's bundled dev Postgres is off.
-- **Logs**: JSON to stdout (`api.logging.format: json`); Vector ships it to OpenSearch like everything else.
-- **Metrics**: Prometheus on port 9100 of the API and task processor, scraped by `manifests/vmservicescrape.yaml`.
-- **Egress NetworkPolicy**: DNS, the namespace itself, and Postgres (5432) only.
-
-**Secrets** (Vault variables in `group_vars/all/main.yaml`, seeded by `k8s_secrets` via `make deploy-secrets`):
-| Variable | Used for |
-|---|---|
-| `flagsmith_db_password` | the `flagsmith` Postgres role (also embedded in the app's `DATABASE_URL` Secret) |
-| `flagsmith_django_secret_key` | Django's `SECRET_KEY`; rotating it signs everyone out |
-
-Generate each with `openssl rand -hex 32`.
-
-**Using it from another service**. In-cluster, no hostname or TLS needed:
-`http://flagsmith-api.flagsmith.svc.cluster.local:8000/api/v1/`. Ingress to the namespace is open (the cluster's
-NetworkPolicies are egress-only); the per-environment SDK key (`X-Environment-Key`) is the gate, and the consuming
-namespace's own egress policy has to allow port 8000 to `flagsmith`.
-```bash
-curl -s http://flagsmith-api.flagsmith.svc.cluster.local:8000/api/v1/flags/ -H "X-Environment-Key: <environment key>"
-```
-
-**Authoring flags**: in the UI. The first visitor to `/signup` creates the initial organisation and admin, so do that
-straight after the first deploy. Create a project, then an environment; its client-side/server-side keys are under
-Settings -> Keys. Django admin is at `/admin/` (password login is enabled).
-
-**Access**: `https://flags.<tailnet>.ts.net` (also on Homepage). One Tailscale Ingress on the frontend Service covers the UI and
-the proxied API; `FLAGSMITH_API_URL` in `values.yaml` is the URL the browser uses and must match that hostname.
-
-**First-time order**: add the two Vault variables -> `make deploy-secrets` -> `make deploy-argocd` (allows the new
-namespace in the Argo CD project) -> push. The Argo CD app then runs the migrations and starts the API.
-
-**Leftovers from GO Feature Flag**: removing its app does not drop its data. The `go_feature_flag` database and `goff` role
-stay in Postgres (the `Database` CR's reclaim policy is retain), as do the old `goff-*` Secrets. Clean up with
-`kubectl exec -n postgres postgres-1 -- psql -c 'DROP DATABASE go_feature_flag; DROP ROLE goff;'` (on the primary) and
-`kubectl delete secret -n postgres goff-db-credentials` once nothing needs the old flags.
-
 ## Ladder
 
 [Ladder](https://github.com/everywall/ladder) (`apps/ladder/`, namespace `ladder`): a proxy that fetches an article the way a
@@ -1237,7 +1184,6 @@ hostname shown there):
 | Open WebUI | scaled to zero (Ingress disabled) |
 | WhoDB | `https://whodb.<tailnet>.ts.net` |
 | Bifrost | `https://bifrost.<tailnet>.ts.net` |
-| Flagsmith | scaled to zero (Ingress disabled) |
 | Ladder (paywall-bypass proxy) | `https://ladder.<tailnet>.ts.net` |
 | MCP gateway (agents; API key required) | `https://mcp.<tailnet>.ts.net/mcp` |
 

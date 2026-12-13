@@ -11,7 +11,7 @@ Apps use the shared `postgres` cluster in namespace `postgres` and connect **onl
 For a review, trace the role, Secret references, pooler and network policy and report gaps. Apply the following steps when provisioning a database.
 
 1. `apps/postgres/manifests/<app>-database.yaml`: a `DatabaseRole` (login, `passwordSecret: <app>-db-credentials`) and a `Database` (owner = role).
-   Copy `flagsmith-database.yaml`. Extensions: list them on the `Database` (see `open-webui-database.yaml` for pgvector).
+   Copy `bifrost-database.yaml`. Extensions: list them on the `Database` (see `open-webui-database.yaml` for pgvector).
 2. Credentials: add `<app>_db_password` to the Vault, and entries in `group_vars/all/cluster_secrets.yaml` for (a) the basic-auth Secret
    `<app>-db-credentials` in namespace `postgres` and (b) the app's own Secret/URL in its namespace. Trim values. `make deploy-secrets`.
 3. NetworkPolicy: the app's egress must allow the pooler on 5432 in namespace `postgres`. Postgres pods accept ingress only from poolers,

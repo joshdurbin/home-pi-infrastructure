@@ -5,7 +5,7 @@ description: Add a new application to the cluster through Argo CD (Application, 
 
 # Add an app
 
-Copy the closest existing app (`apps/blocky` for a bjw-s `app-template` service, `apps/flagsmith` for a chart with Postgres).
+Copy the closest existing app (`apps/blocky` for a bjw-s `app-template` service, `apps/bifrost` for a chart with Postgres).
 
 For a design or review, report the required files and prerequisites and stop there. For deployment, check the chart and Git source URLs against `sourceRepos` and the namespace against `destinations` in `roles/argocd/templates/appproject.yaml.j2`. If either list changes, apply it with `make deploy-argocd` before the first sync.
 
