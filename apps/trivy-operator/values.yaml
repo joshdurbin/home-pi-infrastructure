@@ -13,6 +13,16 @@ operator:
   vulnerabilityScannerEnabled: true
   configAuditScannerEnabled: true
   exposedSecretScannerEnabled: true
+  # Trimmed to relieve the k3s API server on rpi-5-1, whose in-memory object cache was ~2 GiB
+  # of heap with 254 ConfigAuditReports, 176 SBOMs and 137 ExposedSecretReports in it
+  # (apiserver_storage_objects). SBOMs are the largest report objects and nothing here reads
+  # them; the infra, RBAC and compliance scanners add three more report kinds that are not
+  # acted on. Existing reports of these kinds are not deleted by turning the scanner off:
+  # see docs/REFERENCE.md (Vulnerability Scanning) for the clean-up command.
+  sbomGenerationEnabled: false
+  infraAssessmentScannerEnabled: false
+  rbacAssessmentScannerEnabled: false
+  clusterComplianceEnabled: false
   # Default is 10 - way more than this fleet should run at once. Each
   # concurrent scan Job gets its own resource footprint (trivy.resources
   # below), and 10 at once on a mix of 4GB/8GB Pi boards would compete
@@ -51,7 +61,8 @@ operator:
   metricsVulnIdEnabled: true
   metricsExposedSecretInfo: true
   metricsConfigAuditInfo: true
-  metricsRbacAssessmentInfo: true
+  # Off with the RBAC scanner above: there is nothing left to report.
+  metricsRbacAssessmentInfo: false
 
 # The operator's own controller pod - continuously watches Pods/Jobs
 # cluster-wide and reconciles report CRs, so it gets a bit more than the

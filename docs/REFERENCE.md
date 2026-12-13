@@ -843,9 +843,16 @@ Continuous vulnerability/misconfiguration scanning for every workload already ru
 namespace `trivy-system`). Watches Pods cluster-wide and runs a Trivy scan Job against each distinct
 image, publishing results as CRDs rather than needing a UI of its own.
 
-- **What it scans**: vulnerabilities (`VulnerabilityReport`), misconfigurations (`ConfigAuditReport`),
-  exposed secrets (`ExposedSecretReport`), and RBAC over-permissiveness (`RbacAssessmentReport`) - all
-  three scanner toggles left on.
+- **What it scans**: vulnerabilities (`VulnerabilityReport`), misconfigurations (`ConfigAuditReport`) and
+  exposed secrets (`ExposedSecretReport`). SBOM generation and the RBAC, infra and cluster-compliance scanners
+  are off (2026-12-13) to shrink the k3s API server's object cache on `rpi-5-1`. Turning a scanner off does not
+  delete reports it already made; one-off clean-up after the change has synced (the operator no longer
+  recreates them):
+  ```bash
+  kubectl delete sbomreports.aquasecurity.github.io,rbacassessmentreports.aquasecurity.github.io,infraassessmentreports.aquasecurity.github.io -A --all
+  kubectl delete clusterrbacassessmentreports.aquasecurity.github.io,clusterinfraassessmentreports.aquasecurity.github.io,clustercompliancereports.aquasecurity.github.io,clustercompliancedetailreports.aquasecurity.github.io --all
+  ```
+  The Headlamp Trivy plugin's compliance view will be empty.
 - **Trivy server (ClientServer mode)**: `operator.builtInTrivyServer: true` runs the chart's built-in `trivy-server`
   StatefulSet (5Gi Longhorn volume, 200m/512Mi requests, 1Gi limit) behind `trivy-service:4954`, and the scan Jobs
   query it instead of each downloading the vulnerability database. The default Standalone mode did the latter on
