@@ -847,10 +847,11 @@ image, publishing results as CRDs rather than needing a UI of its own.
   exposed secrets (`ExposedSecretReport`). SBOM generation and the RBAC, infra and cluster-compliance scanners
   are off (2026-12-13) to shrink the k3s API server's object cache on `rpi-5-1`. Turning a scanner off does not
   delete reports it already made; one-off clean-up after the change has synced (the operator no longer
-  recreates them):
+  recreates them; already run on 2026-12-13). Delete one kind at a time and check `kubectl get --raw /readyz`
+  between them: a single multi-kind delete during a busy sync coincided with a control-plane outage:
   ```bash
   kubectl delete sbomreports.aquasecurity.github.io,rbacassessmentreports.aquasecurity.github.io,infraassessmentreports.aquasecurity.github.io -A --all
-  kubectl delete clusterrbacassessmentreports.aquasecurity.github.io,clusterinfraassessmentreports.aquasecurity.github.io,clustercompliancereports.aquasecurity.github.io,clustercompliancedetailreports.aquasecurity.github.io --all
+  kubectl delete clusterrbacassessmentreports.aquasecurity.github.io,clusterinfraassessmentreports.aquasecurity.github.io,clustercompliancereports.aquasecurity.github.io --all
   ```
   The Headlamp Trivy plugin's compliance view will be empty.
 - **Trivy server (ClientServer mode)**: `operator.builtInTrivyServer: true` runs the chart's built-in `trivy-server`
@@ -1134,13 +1135,18 @@ namespaces), (2) `make deploy-secrets`, (3) push and hard-refresh Argo CD. Memor
 operators and servers add roughly 800 MiB of memory requests in total (controller x2, operator, gateway x2, and a proxy plus a server per
 MCP server, the OpenSearch one the largest).
 
-**Known gaps and things to check on first deploy:**
+**Verified on first deploy (2026-12-13):** all four servers answer through the gateway (48 tools); no key is a 401; the Ingress
+backend Service is `mcp` port 8080 and the gateway pods carry the `gateway-name=mcp` label the NetworkPolicy selects; the `mcp`
+OpenSearch user can read `logs-*` and cluster health and gets 403 on other indices, the security API and index create/delete;
+Secrets are refused by the Kubernetes server. ToolHive creates a proxy Deployment (`<name>`, container `toolhive`) and a server
+StatefulSet (`<name>-0`, container `mcp`) per server; only `toolhive-name=<name>` is on both, so select on that.
+
+**Known gaps:**
 - The OpenSearch server has no published image. It runs the pinned `uv` image and installs `opensearch-mcp-server-py` from PyPI at
-  start (needs egress `mcp-opensearch-pypi`, a minute of startup). TODO: build an image and serve it through Zot.
-- Temporal's only namespace today is `temporal-system`; the `temporal` target names `default`, which does not exist yet. TODO: point it
-  at the first application namespace.
-- The Ingress backend is Service `mcp` port 8080 (the Service agentgateway creates for the Gateway named `mcp`); confirm with
-  `kubectl -n mcp get svc`. Likewise the gateway pods' label `gateway.networking.k8s.io/gateway-name=mcp` that the NetworkPolicy selects.
+  start (needs egress `mcp-opensearch-pypi`, about 30 seconds). TODO: build an image and serve it through Zot.
+- Temporal's only namespace today is `temporal-system`; the `home` target names `default`, which does not exist yet, so
+  `temporal_check_connection` reports the namespace as not found. TODO: point it at the first application namespace.
+- The VictoriaMetrics server builds a documentation index in memory at start (it was OOMKilled at 128Mi; limit is now 384Mi).
 - Gateway and ToolHive proxy pod metrics are not scraped yet (only the agentgateway controller is).
 - Argo CD's own MCP server was not added: the Kubernetes server reads `Application` resources instead.
 
