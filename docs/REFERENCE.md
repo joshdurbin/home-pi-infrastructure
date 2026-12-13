@@ -1305,6 +1305,24 @@ operator's logs for OAuth/ACL errors first — the most common cause is the `tag
 `k3s_version` and `k3s_release_channel` are in `group_vars/k3s_cluster/k3s.yaml`. Releases:
 https://github.com/k3s-io/k3s/releases
 
+### K3S server memory
+
+The three servers (`rpi-5-1/2/3`) each run the API server, etcd, scheduler, controller manager and kubelet in one `k3s-server`
+process: 2.4-3.5 GiB of the node's 8 GiB (mostly the API server's cache of every object; the Trivy report kinds and the CRD count
+were the biggest contributors). Two settings in `group_vars/server/main.yaml` limit what it costs the workloads:
+
+- `kubelet-arg`: `kube-reserved` (1Gi, 250m CPU), `system-reserved` (512Mi) and `eviction-hard` (`memory.available<300Mi`). Subtracted
+  from the node's allocatable memory, so the scheduler stops counting the control plane's memory as free. Not a cgroup limit:
+  nothing running is killed by it. It was sized to fit what was already requested on the servers; raise `kube-reserved` toward 2Gi once
+  the heavy pods (`vmstorage`, OpenSearch) have moved to `rpi-5-4`/`rpi-5-5`.
+- `k3s_server_service_envs` (`GOMEMLIMIT=2400MiB`): Go's soft memory target for the k3s process, written to
+  `/etc/systemd/system/k3s.service.env` by `roles/k3s_rolling_upgrade/tasks/node.yml`. It is a GC target, not a cap; if k3s CPU rises
+  noticeably, raise it.
+
+Both are applied by `make reconfigure-k3s` (rolling, one server at a time; `kubectl` from the laptop fails while `rpi-5-1`, the pinned
+API endpoint, restarts). Check afterwards: `ps -C k3s-server -o rss=` on each server, `kubectl describe node <n> | grep -A8 Allocated`, and
+that pods stay scheduled.
+
 ### K3S Join Token
 
 The cluster uses a pre-shared token in `group_vars/all/main.yaml` (encrypted with Ansible Vault):

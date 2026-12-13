@@ -30,6 +30,20 @@
 - name: Upgrade this node
   when: k3s_rolling_upgrade_needed | bool
   block:
+    # The k3s_upgrade role below rewrites config.yaml and restarts k3s, but never touches the
+    # service's environment file; this puts the server's own environment (k3s_server_service_envs,
+    # group_vars/server/main.yaml) there first, so the same restart picks it up. An existing line
+    # for the same variable is replaced, not duplicated.
+    - name: Set the k3s server's service environment
+      when: "'server' in group_names"
+      ansible.builtin.lineinfile:
+        path: "{{ systemd_dir | default('/etc/systemd/system') }}/k3s.service.env"
+        regexp: "^{{ item.split('=', 1)[0] }}="
+        line: "{{ item }}"
+        create: true
+        mode: "0600"
+      loop: "{{ k3s_server_service_envs | default([]) }}"
+
     - name: Run the k3s upgrade
       ansible.builtin.include_role:
         name: k3s_upgrade

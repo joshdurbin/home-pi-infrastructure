@@ -23,3 +23,27 @@ server_config_yaml: |
     - bind-address=0.0.0.0
   kube-scheduler-arg:
     - bind-address=0.0.0.0
+
+  # Memory the scheduler must not hand to pods on the servers. A server's own k3s process (API
+  # server, etcd, scheduler, controller manager and kubelet in one) is 2.4-3.5 GiB of the 8 GiB,
+  # but the kubelet reported all 8 GiB as allocatable, so nodes filled with pods on top of it
+  # (rpi-5-1 reached 90% used). These are subtracted from allocatable; they are not enforced as a
+  # cgroup limit, so nothing running is killed by them. Servers only (agents have no such process).
+  # Sized to fit what is already requested on the servers (rpi-5-1: 5.8 GiB of 8 GiB at the time
+  # of writing): allocatable becomes 8062 - 1024 - 512 - 300 = 6226 MiB. TODO: raise kube-reserved
+  # toward 2Gi once the heavy pods (vmstorage, OpenSearch) have moved to rpi-5-4/5-5, which leaves
+  # room for it.
+  kubelet-arg:
+    - kube-reserved=cpu=250m,memory=1Gi
+    - system-reserved=memory=512Mi
+    # Evict pods at 300Mi free instead of the default 100Mi, before the kernel OOM killer picks.
+    - eviction-hard=memory.available<300Mi
+
+# Environment for the k3s service itself (written to /etc/systemd/system/k3s.service.env by the
+# rolling reconfigure, roles/k3s_rolling_upgrade/tasks/node.yml). GOMEMLIMIT is Go's soft memory
+# target: the garbage collector works harder as the process nears it instead of letting RSS grow
+# (heap in use was ~1.9 GiB while RSS was 2.6-3.1 GiB). It is not a hard cap and is not enforced
+# by the kernel. Too low a value makes the GC burn CPU (Go bounds that at about half a core);
+# if k3s CPU rises noticeably after this, raise it. Only KEY=VALUE lines belong here.
+k3s_server_service_envs:
+  - GOMEMLIMIT=2400MiB
