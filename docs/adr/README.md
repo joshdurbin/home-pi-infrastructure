@@ -31,3 +31,5 @@ Date: YYYY-MM-DD (approximate when reconstructed)
 | [0012](0012-victoriametrics-metrics-store.md) | VictoriaMetrics for metrics: 7 days, two copies on separate nodes | accepted |
 | [0013](0013-prefer-operators.md) | Prefer operators for managing cluster resources | accepted |
 | [0014](0014-grafana-metrics-dashboards.md) | Grafana for metrics dashboards, not logs | accepted |
+| [0015](0015-production-like-practice-is-the-point.md) | The cluster exists to practise production-like operation | accepted |
+| [0016](0016-mcp-gateway-for-read-only-agent-access.md) | A read-only MCP gateway (agentgateway + ToolHive) gives agents access to cluster data | accepted |

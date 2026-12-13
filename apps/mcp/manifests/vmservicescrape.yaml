@@ -1,0 +1,19 @@
+# The agentgateway controller's own metrics (port 9092, name "metrics" on its Service). Lives
+# here, not in apps/agentgateway, because it needs the VictoriaMetrics CRDs and the controller's
+# Application is wave 1, the same wave as the operator that provides them (see the sync-wave
+# comment in apps/victoria-metrics/application.yaml).
+#
+# The Gateway's proxy pods and the ToolHive proxies also export metrics; they are not scraped
+# yet. TODO: add a VMPodScrape for the proxies once the port is confirmed on a running pod.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMServiceScrape
+metadata:
+  name: agentgateway
+  namespace: agentgateway-system
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agentgateway
+  endpoints:
+    - port: metrics
+      path: /metrics

@@ -1,0 +1,47 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: agentgateway
+  namespace: argocd
+  annotations:
+    # The agentgateway controller and its own CRDs (AgentgatewayBackend, AgentgatewayPolicy,
+    # AgentgatewayParameters). Needs the Gateway API CRDs (apps/gateway-api, wave 0). Its
+    # consumers - the Gateway, routes, backend and policy in apps/mcp - are a separate
+    # Application at wave 2 (ADR 0008: a CR and its CRD never share an Application).
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: home-pi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: agentgateway-system
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    automated:
+      selfHeal: true
+      prune: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  sources:
+    # Public OCI Helm charts: repoURL has no oci:// prefix, and no Argo CD repository
+    # registration is needed for an anonymous registry.
+    - repoURL: cr.agentgateway.dev/charts
+      chart: agentgateway-crds
+      targetRevision: 1.8.1
+      helm:
+        releaseName: agentgateway-crds
+    - repoURL: cr.agentgateway.dev/charts
+      chart: agentgateway
+      targetRevision: 1.8.1
+      helm:
+        releaseName: agentgateway
+        valueFiles:
+          - $values/apps/agentgateway/values.yaml
+    - repoURL: https://github.com/joshdurbin/home-pi-infrastructure.git
+      targetRevision: master
+      ref: values

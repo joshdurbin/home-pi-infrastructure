@@ -1,0 +1,21 @@
+# ToolHive operator: turns an MCPServer resource into a proxy runner Deployment plus the MCP
+# server's own Deployment (apps/mcp/manifests/). One replica: it is a controller, not on the
+# request path - the MCP servers it created keep running if it is down.
+operator:
+  replicaCount: 1
+
+  # No phone-home (ADR 0006): disables the update check and the anonymous usage metrics. The
+  # operator passes the setting to every MCPServer it deploys, so the proxy runners inherit it.
+  env:
+    - name: TOOLHIVE_SKIP_UPDATE_CHECK
+      value: "true"
+    - name: TOOLHIVE_USAGE_METRICS_ENABLED
+      value: "false"
+
+  # Chart defaults are already sized for a small cluster (64Mi request, 128Mi limit).
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 128Mi

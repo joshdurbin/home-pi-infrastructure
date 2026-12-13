@@ -1,0 +1,37 @@
+# agentgateway control plane (Gateway API controller). It watches Gateways of class
+# `agentgateway` and starts a proxy Deployment per Gateway; the one Gateway here lives in
+# apps/mcp. The proxies pull their config from this controller over xDS (port 9978).
+
+# Two controller replicas with leader election (chart default): one is idle, the other takes
+# over if its node goes away (ADR 0007). The controller is off the request path - the proxies
+# keep serving their last config if it is down - so this is for fast recovery, not traffic.
+controller:
+  replicaCount: 2
+  podDisruptionBudget:
+    maxUnavailable: 1
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 192Mi
+
+# Hostname spread, required (ADR 0007).
+affinity:
+  podAntiAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      - topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: agentgateway
+
+# No service mesh here: do not let the controller try to join an Istio control plane.
+istio:
+  enabled: false
+
+# Metrics are scraped by a VMServiceScrape in apps/mcp (wave 2: it needs the VictoriaMetrics
+# CRDs, which this wave-1 Application must not depend on). The chart's own ServiceMonitor,
+# PodMonitor and Grafana dashboard are off.
+monitoring:
+  enabled: false

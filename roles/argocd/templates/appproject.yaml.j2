@@ -27,6 +27,10 @@ spec:
     - https://kubernetes-sigs.github.io/headlamp/
     - https://maximhq.github.io/bifrost/helm-charts
     - https://flagsmith.github.io/flagsmith-charts/
+    # Public OCI Helm registries (no oci:// prefix, as Argo CD spells them): agentgateway and
+    # the ToolHive operator (apps/agentgateway, apps/toolhive).
+    - cr.agentgateway.dev/charts
+    - ghcr.io/stacklok/toolhive
     - '{{ argocd_vars.gitops.repo_url }}'
   # Scoped to the namespaces these apps actually use.
   destinations:
@@ -90,6 +94,14 @@ spec:
     - namespace: open-webui
       server: https://kubernetes.default.svc
     - namespace: headlamp
+      server: https://kubernetes.default.svc
+    # MCP gateway stack: agentgateway's controller, the ToolHive operator, and the namespace
+    # the Gateway and the MCP servers run in (apps/mcp).
+    - namespace: agentgateway-system
+      server: https://kubernetes.default.svc
+    - namespace: toolhive-system
+      server: https://kubernetes.default.svc
+    - namespace: mcp
       server: https://kubernetes.default.svc
     # victoria-metrics-k8s-stack creates a few VMServiceScrapes directly in
     # kube-system (matching upstream kube-prometheus-stack convention) to

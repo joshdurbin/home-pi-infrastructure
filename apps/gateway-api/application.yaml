@@ -1,0 +1,42 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: gateway-api
+  namespace: argocd
+  annotations:
+    # CRDs only, and the root of the MCP stack (ADR 0008): the agentgateway
+    # controller (wave 1) refuses to start its Gateway API controllers without
+    # them, and everything that uses a Gateway/HTTPRoute (apps/mcp, wave 2) comes
+    # after that. Nothing else in the cluster provides these CRDs.
+    argocd.argoproj.io/sync-wave: "0"
+spec:
+  project: home-pi
+  destination:
+    server: https://kubernetes.default.svc
+    # Cluster-scoped objects only; this is just a namespace Argo CD is allowed to target.
+    namespace: argocd
+  syncPolicy:
+    syncOptions:
+      # The Gateway API CRDs are large (HTTPRoute alone is hundreds of KB), well past the
+      # client-side-apply last-applied annotation limit - same reason as Longhorn's and
+      # prometheus-operator-crds.
+      - ServerSideApply=true
+    automated:
+      selfHeal: true
+      prune: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  sources:
+    # Vendored standard-channel release (v1.7.0), unmodified:
+    #   curl -sLO https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.7.0/standard-install.yaml
+    # Vendored rather than pulled from upstream's git repo so the AppProject needs no new
+    # source repo and the version is exactly the file reviewed here. To upgrade, replace
+    # the file with the new release's standard-install.yaml (and check the agentgateway
+    # chart's supported Gateway API version first).
+    - repoURL: https://github.com/joshdurbin/home-pi-infrastructure.git
+      targetRevision: master
+      path: apps/gateway-api/crds

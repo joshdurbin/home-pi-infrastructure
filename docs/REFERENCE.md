@@ -27,6 +27,7 @@ Day-to-day procedures are in the [operations guide](OPERATIONS.md). Use the [set
 - [Open WebUI](#open-webui)
 - [WhoDB](#whodb)
 - [Bifrost](#bifrost)
+- [MCP gateway (agent access)](#mcp-gateway-agent-access)
 - [Flagsmith](#flagsmith)
 - [Ladder](#ladder)
 - [Snowflake (Tor)](#snowflake-tor)
@@ -82,6 +83,7 @@ home-pi-infrastructure/
 │   ├── bifrost, open-webui, flagsmith
 │   ├── shairport-sync, snowflake
 │   ├── descheduler, trivy-operator
+│   ├── gateway-api, agentgateway, toolhive, mcp (the MCP gateway, see MCP gateway below)
 │   └── tailscale-operator
 ├── group_vars/                   # Group-based variables
 │   ├── all/                      # All hosts (Vault secrets, cluster_secrets.yaml)
@@ -265,8 +267,9 @@ Policy: [ADR 0006](adr/0006-telemetry-opt-out-and-egress-policies.md). Check eve
 | WhoDB | update check; daily anonymous install heartbeat to PostHog (other analytics are consent-gated in the UI) | `WHODB_DISABLE_UPDATE_CHECK`, `WHODB_HEARTBEAT_DISABLED` (`apps/whodb/values.yaml`) |
 | Open WebUI | update check (default on); telemetry/analytics libraries default off in the image | `ENABLE_VERSION_UPDATE_CHECK=false`, plus `ANONYMIZED_TELEMETRY`, `SCARF_NO_ANALYTICS`, `DO_NOT_TRACK` stated explicitly (`apps/open-webui/values.yaml`) |
 | Homepage | update check (GitHub releases API) | `hideVersion` and `disableUpdateCheck: true` (`apps/homepage/values.yaml`) |
+| ToolHive operator and the proxies it creates | update check and anonymous usage metrics | `TOOLHIVE_SKIP_UPDATE_CHECK=true`, `TOOLHIVE_USAGE_METRICS_ENABLED=false` (`apps/toolhive/values.yaml`, `operator.env`; passed on to every `MCPServer`) |
 
-Checked and found to have nothing to opt out of: Argo CD (Google Analytics is off unless a tracking ID is set; none is), Headlamp,
+Checked and found to have nothing to opt out of: agentgateway and the MCP servers in `apps/mcp` (VictoriaMetrics, OpenSearch, Kubernetes, Temporal), Argo CD (Google Analytics is off unless a tracking ID is set; none is), Headlamp,
 Bifrost (its "telemetry" plugin is the local Prometheus endpoint), Zot, CloudNativePG and PgBouncer, the Redis operator and caches,
 the descheduler, Vector, VictoriaMetrics/VictoriaLogs/vlagent/vmalert, kube-state-metrics and node-exporter, Blocky and SearXNG
 (which only make the requests they exist for), shairport-sync, and k3s's CoreDNS, metrics-server and local-path provisioner.
@@ -1082,6 +1085,67 @@ disabled). Vector tolerates the taint, so logs ship to OpenSearch like everywher
 request is the heaviest item on the 1GB node besides the k3s agent. Tailscale is installed on the host (the `pi3` board
 group is in that play).
 
+## MCP gateway (agent access)
+
+Read-only access to cluster data for AI agents, over MCP, through one tailnet endpoint. Decision and alternatives:
+[ADR 0016](adr/0016-mcp-gateway-for-read-only-agent-access.md).
+
+| Piece | Where | Sync-wave |
+|---|---|---|
+| Gateway API CRDs (v1.7.0, vendored `standard-install.yaml`) | `apps/gateway-api/` | 0 |
+| agentgateway CRDs + controller (OCI chart `cr.agentgateway.dev/charts`) | `apps/agentgateway/`, namespace `agentgateway-system` | 1 |
+| ToolHive operator + CRDs (OCI chart `ghcr.io/stacklok/toolhive`) | `apps/toolhive/`, namespace `toolhive-system` | 1 |
+| Gateway, route, backend, API-key policy, the MCP servers, NetworkPolicies | `apps/mcp/`, namespace `mcp` | 2 |
+| Tailnet Ingress `mcp` | `apps/tailscale-operator/manifests/ingresses.yaml` | 4 |
+
+**Tools (prefixed by server):** `victoriametrics_*` (instant and range queries, metrics, labels, alerts, rules, cardinality),
+`opensearch_*` (search, aggregations, mappings, cluster health over `logs-*`), `kubernetes_*` (resources, pod logs, events,
+node and pod usage, Argo CD Applications), `temporal_*` (namespaces, workflows, history).
+
+**How it stays read-only:** at the source. OpenSearch: user `mcp` with role `mcp-reader` (read and monitor on `logs-*` only,
+`apps/opensearch/manifests/users.yaml`). Kubernetes: ServiceAccount `kubernetes-mcp` bound to `view` plus `kubernetes-mcp-read`
+(no Secrets, no exec). VictoriaMetrics: egress only to vmselect. Temporal: the server is read-only unless `allow_writes` is
+set, which it is not. Each server's own read-only setting is only a second line.
+
+**Credentials (Ansible-seeded, no new Vault entries):** `mcp-gateway-api-keys` (key `agent`) and `opensearch-mcp-credentials` are
+derived from `temporal_db_password` in `group_vars/all/cluster_secrets.yaml`, so `make deploy-secrets` must run before the first sync.
+Fetch the agent's key: `kubectl -n mcp get secret mcp-gateway-api-keys -o jsonpath='{.data.agent}' | base64 -d`. Add a client by
+adding a line under that Secret's `stringData` (one key per client revokes independently).
+
+**Using it** (Claude Code; other clients take the same URL and header):
+```bash
+claude mcp add --transport http cluster https://mcp.<tailnet>.ts.net/mcp \
+  --header "Authorization: Bearer $(kubectl -n mcp get secret mcp-gateway-api-keys -o jsonpath='{.data.agent}' | base64 -d)"
+```
+
+**Tailnet access:** the Ingress is reachable by any tailnet device the policy lets reach the `tag:k8s` ingress proxies. To limit it
+to specific devices, add a grant in the live tailnet policy (this repo's `terraform/tailscale/policy.hujson` is only a starter until
+`make tf-export-policy` has been run): source your agent device or a tag such as `tag:agent`, destination the `mcp` service.
+
+**Applying the change (first deploy), in order:** (1) `make deploy-argocd` (the AppProject gains the two OCI chart sources and three
+namespaces), (2) `make deploy-secrets`, (3) push and hard-refresh Argo CD. Memory is tight on the Pi 5 storage nodes; the
+operators and servers add roughly 800 MiB of memory requests in total (controller x2, operator, gateway x2, and a proxy plus a server per
+MCP server, the OpenSearch one the largest).
+
+**Known gaps and things to check on first deploy:**
+- The OpenSearch server has no published image. It runs the pinned `uv` image and installs `opensearch-mcp-server-py` from PyPI at
+  start (needs egress `mcp-opensearch-pypi`, a minute of startup). TODO: build an image and serve it through Zot.
+- Temporal's only namespace today is `temporal-system`; the `temporal` target names `default`, which does not exist yet. TODO: point it
+  at the first application namespace.
+- The Ingress backend is Service `mcp` port 8080 (the Service agentgateway creates for the Gateway named `mcp`); confirm with
+  `kubectl -n mcp get svc`. Likewise the gateway pods' label `gateway.networking.k8s.io/gateway-name=mcp` that the NetworkPolicy selects.
+- Gateway and ToolHive proxy pod metrics are not scraped yet (only the agentgateway controller is).
+- Argo CD's own MCP server was not added: the Kubernetes server reads `Application` resources instead.
+
+**Troubleshooting:**
+```bash
+kubectl -n mcp get gateway,httproute,agentgatewaybackend,agentgatewaypolicy,mcpserver
+kubectl -n mcp get pods -l app.kubernetes.io/instance=<server>     # proxy (container toolhive) and server (container mcp)
+kubectl -n mcp logs <pod> -c mcp                                   # the MCP server itself
+kubectl -n agentgateway-system logs deploy/agentgateway            # controller: why a Gateway is not Programmed
+```
+A 401 from the gateway is the API key; a 503 on one server's tools only is that server (the backend fails open, so the others keep working).
+
 ## Availability and node maintenance
 
 The model and the rules for new workloads: [ADR 0007](adr/0007-one-node-at-a-time-availability-model.md). Procedure:
@@ -1162,6 +1226,7 @@ hostname shown there):
 | Bifrost | `https://bifrost.<tailnet>.ts.net` |
 | Flagsmith | scaled to zero (Ingress disabled) |
 | Ladder (paywall-bypass proxy) | `https://ladder.<tailnet>.ts.net` |
+| MCP gateway (agents; API key required) | `https://mcp.<tailnet>.ts.net/mcp` |
 
 Confirmed working from a phone with the Tailscale app active. If you test from a **Mac terminal or
 Safari** and it doesn't resolve, see the Troubleshooting note below before assuming the deployment is

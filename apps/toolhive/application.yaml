@@ -1,0 +1,46 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: toolhive
+  namespace: argocd
+  annotations:
+    # The ToolHive operator and its CRDs (MCPServer, MCPToolConfig, ...). Wave 1 so the
+    # MCPServer resources in apps/mcp (wave 2) find their CRDs (ADR 0008). It needs nothing
+    # else to start.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: home-pi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: toolhive-system
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      # Large CRDs (MCPServer embeds a full PodTemplateSpec).
+      - ServerSideApply=true
+    automated:
+      selfHeal: true
+      prune: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  sources:
+    # Public OCI Helm charts (see apps/agentgateway/application.yaml for the repoURL form).
+    - repoURL: ghcr.io/stacklok/toolhive
+      chart: toolhive-operator-crds
+      targetRevision: 0.79.1
+      helm:
+        releaseName: toolhive-operator-crds
+    - repoURL: ghcr.io/stacklok/toolhive
+      chart: toolhive-operator
+      targetRevision: 0.79.1
+      helm:
+        releaseName: toolhive-operator
+        valueFiles:
+          - $values/apps/toolhive/values.yaml
+    - repoURL: https://github.com/joshdurbin/home-pi-infrastructure.git
+      targetRevision: master
+      ref: values

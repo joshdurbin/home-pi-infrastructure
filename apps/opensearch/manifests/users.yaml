@@ -83,3 +83,47 @@ spec:
     name: opensearch
   roles: [temporal-visibility]
   users: [temporal]
+---
+# MCP server (apps/mcp/manifests/opensearch.yaml): what an agent may do through the gateway.
+# Read and monitor only, and only the log indices - no write or delete actions, no
+# index-management, no security or cluster-settings access. This role is the real read-only
+# guarantee for the OpenSearch MCP server; its own write switch is a second line.
+apiVersion: opensearch.org/v1
+kind: OpensearchRole
+metadata:
+  name: mcp-reader
+  namespace: opensearch
+spec:
+  opensearchCluster:
+    name: opensearch
+  # Cluster health, nodes and stats (read-only monitoring actions).
+  clusterPermissions:
+    - cluster_monitor
+  indexPermissions:
+    # `read` = search, get, mget, mapping and field-capability reads; `indices_monitor` =
+    # the _cat and stats calls behind "list indices" and index sizes.
+    - indexPatterns: ['logs-*']
+      allowedActions: [read, indices_monitor]
+---
+apiVersion: opensearch.org/v1
+kind: OpensearchUser
+metadata:
+  name: mcp
+  namespace: opensearch
+spec:
+  opensearchCluster:
+    name: opensearch
+  passwordFrom:
+    name: opensearch-mcp-credentials
+    key: password
+---
+apiVersion: opensearch.org/v1
+kind: OpensearchUserRoleBinding
+metadata:
+  name: mcp-reader
+  namespace: opensearch
+spec:
+  opensearchCluster:
+    name: opensearch
+  roles: [mcp-reader]
+  users: [mcp]

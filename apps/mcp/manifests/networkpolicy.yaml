@@ -1,0 +1,142 @@
+# Network boundary for the mcp namespace (ADR 0006, 0011). Everything here is read-only access
+# to other systems, so the policy is what keeps each server to exactly one target.
+#
+# Ingress: default deny. The only way in is the Gateway's pods, from the Tailscale ingress
+# proxies; inside the namespace pods may talk to each other (gateway -> ToolHive proxies ->
+# MCP server pods).
+# Egress: DNS, the in-namespace hops, the Kubernetes API (for the ToolHive proxy runners and
+# the Kubernetes MCP server), the agentgateway controller (xDS), and one backend port per server.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-ingress
+  namespace: mcp
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+---
+# Only the Gateway's data-plane pods take traffic from the tailnet. The label is set by the
+# agentgateway controller on every proxy pod (the chart's own PodMonitor uses it too).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-gateway-ingress
+  namespace: mcp
+spec:
+  podSelector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: mcp
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tailscale
+          podSelector:
+            matchLabels:
+              tailscale.com/managed: "true"
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-egress
+  namespace: mcp
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Gateway -> ToolHive proxy -> MCP server, all in this namespace.
+    - to:
+        - podSelector: {}
+    # The Kubernetes API server. A ClusterIP-targeted ipBlock never matches here (kube-proxy
+    # rewrites the destination first), so this is the real control-plane address range and
+    # port, the same as apps/postgres/manifests/networkpolicy.yaml.
+    - to:
+        - ipBlock:
+            cidr: 192.168.1.0/24
+      ports:
+        - protocol: TCP
+          port: 6443
+    # xDS: the Gateway's proxies fetch their config from the agentgateway controller.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: agentgateway-system
+      ports:
+        - protocol: TCP
+          port: 9978
+    # victoriametrics server: vmselect only.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmselect
+      ports:
+        - protocol: TCP
+          port: 8481
+    # opensearch server: the opensearch Service.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: opensearch
+      ports:
+        - protocol: TCP
+          port: 9200
+    # temporal server: the frontend gRPC port.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: temporal
+      ports:
+        - protocol: TCP
+          port: 7233
+---
+# Only for the OpenSearch MCP server, which installs its pinned Python package from PyPI at
+# start (see opensearch.yaml). pypi.org and files.pythonhosted.org sit behind a CDN with no
+# stable addresses, so this is "public internet, HTTPS only, not the LAN or the tailnet".
+# Selected by the label ToolHive puts on the pods it creates for an MCPServer. TODO: remove
+# with the PyPI install, once an image is available.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mcp-opensearch-pypi
+  namespace: mcp
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: opensearch
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443

@@ -1,0 +1,146 @@
+# The single entry point for agents: one Gateway (agentgateway data plane, two replicas), one
+# route, one MCP backend that federates every server in this namespace behind /mcp, and an API
+# key policy. It is reached only through the tailnet Ingress "mcp"
+# (apps/tailscale-operator/manifests/ingresses.yaml); the Service is ClusterIP, so nothing
+# listens on the LAN (ADR 0011).
+#
+# Tools are prefixed with the target name (victoriametrics_query, kubernetes_pods_list, ...).
+# Read-only is NOT enforced here: it is enforced at each data source (OpenSearch role, the
+# Kubernetes ClusterRole) and by each server's own read-only settings - see the server files.
+---
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayParameters
+metadata:
+  name: mcp
+  namespace: mcp
+spec:
+  logging:
+    format: json
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 192Mi
+  # ClusterIP, not LoadBalancer: on k3s a LoadBalancer Service is published on every node's
+  # LAN address by ServiceLB.
+  service:
+    spec:
+      type: ClusterIP
+  # Stateless request path: 2 replicas, required hostname anti-affinity, a PDB (ADR 0007).
+  deployment:
+    spec:
+      replicas: 2
+      template:
+        spec:
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      gateway.networking.k8s.io/gateway-name: mcp
+  podDisruptionBudget:
+    spec:
+      maxUnavailable: 1
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: mcp
+  namespace: mcp
+spec:
+  gatewayClassName: agentgateway
+  infrastructure:
+    parametersRef:
+      group: agentgateway.dev
+      kind: AgentgatewayParameters
+      name: mcp
+  listeners:
+    - name: http
+      port: 8080
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: mcp
+  namespace: mcp
+spec:
+  parentRefs:
+    - name: mcp
+      sectionName: http
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /mcp
+      backendRefs:
+        - group: agentgateway.dev
+          kind: AgentgatewayBackend
+          name: mcp
+---
+# Every MCP server behind one endpoint. Each target is a ToolHive proxy Service
+# (mcp-<MCPServer name>-proxy, port 8080, streamable HTTP at /mcp).
+#
+# FailOpen: one backend being down (an OpenSearch restart, a slow-starting server) must not
+# take every other tool away from the agent.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayBackend
+metadata:
+  name: mcp
+  namespace: mcp
+spec:
+  mcp:
+    prefixMode: Always
+    failureMode: FailOpen
+    sessionRouting: Stateful
+    targets:
+      - name: victoriametrics
+        static:
+          host: mcp-victoriametrics-proxy.mcp.svc.cluster.local
+          port: 8080
+          path: /mcp
+          protocol: StreamableHTTP
+      - name: opensearch
+        static:
+          host: mcp-opensearch-proxy.mcp.svc.cluster.local
+          port: 8080
+          path: /mcp
+          protocol: StreamableHTTP
+      - name: kubernetes
+        static:
+          host: mcp-kubernetes-proxy.mcp.svc.cluster.local
+          port: 8080
+          path: /mcp
+          protocol: StreamableHTTP
+      - name: temporal
+        static:
+          host: mcp-temporal-proxy.mcp.svc.cluster.local
+          port: 8080
+          path: /mcp
+          protocol: StreamableHTTP
+---
+# Bearer-token auth on the whole Gateway. The tailnet (Tailscale grants) is the first control;
+# this is the second, so another tailnet device that is allowed to reach the host still
+# cannot call the tools. The Secret holds one key per client (data key = client name):
+# mcp-gateway-api-keys, seeded by Ansible (group_vars/all/cluster_secrets.yaml). Strict:
+# a missing or wrong key is a 401.
+apiVersion: agentgateway.dev/v1alpha1
+kind: AgentgatewayPolicy
+metadata:
+  name: mcp-api-key
+  namespace: mcp
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: mcp
+  traffic:
+    apiKeyAuthentication:
+      mode: Strict
+      secretRef:
+        name: mcp-gateway-api-keys

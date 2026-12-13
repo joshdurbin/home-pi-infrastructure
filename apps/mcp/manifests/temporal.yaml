@@ -1,0 +1,71 @@
+# MCP server for Temporal, maintained by Temporal (temporalio/temporal-mcp): list namespaces,
+# find workflows, read workflow history. Read-only by default upstream (`allow_writes` is
+# false unless set, and it is not set here), so it cannot start workflows.
+#
+# WARNING: pre-release software (0.0.x). Its HTTP mode insists on OIDC authentication, so this
+# runs it over stdio and lets the ToolHive proxy expose that as streamable HTTP. A stdio
+# server serves one client connection at a time: fine for one agent, but a second concurrent
+# session waits.
+#
+# It talks to the frontend gRPC port with no credentials, like every other in-cluster client of
+# this Temporal (apps/temporal/).
+#
+# WARNING: the only Temporal namespace that exists today is the server's own `temporal-system`
+# (checked with `temporal operator namespace list`); no application namespace has been created.
+# The target below names `default`, which does not exist yet, so its tools return an error
+# until one is. TODO: when the first workload creates its Temporal namespace, set `namespace`
+# in the ConfigMap to it (or add a second target).
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-mcp-config
+  namespace: mcp
+data:
+  config.yaml: |
+    targets:
+      - name: home
+        description: The home cluster's Temporal server (apps/temporal).
+        address: temporal-frontend.temporal.svc.cluster.local:7233
+        namespace: default
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServer
+metadata:
+  name: temporal
+  namespace: mcp
+spec:
+  # 0.0.8, tag plus the multi-arch index digest. arm64 confirmed.
+  image: temporalio/temporal-mcp:0.0.8@sha256:8e832860a8b6c6e044acb5965d11ab7516d8f4624d177d1fc162596a9d4447f7
+  transport: stdio
+  proxyMode: streamable-http
+  proxyPort: 8080
+  sessionAffinity: ClientIP
+  args:
+    - --stdio
+    - --config
+    - /config/config.yaml
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+  podTemplateSpec:
+    spec:
+      containers:
+        - name: mcp
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: temporal-mcp-config

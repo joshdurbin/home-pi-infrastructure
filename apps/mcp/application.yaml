@@ -1,0 +1,33 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: mcp
+  namespace: argocd
+  annotations:
+    # Consumes the CRDs of three wave-0/1 Applications: gateway-api (Gateway, HTTPRoute),
+    # agentgateway (AgentgatewayBackend/Policy/Parameters) and toolhive (MCPServer,
+    # MCPToolConfig), plus the VictoriaMetrics CRDs (VMServiceScrape). Wave 2 like every
+    # other workload (ADR 0008). Its Ingress is at wave 4 in
+    # apps/tailscale-operator/manifests/ingresses.yaml.
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: home-pi
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: mcp
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+    automated:
+      selfHeal: true
+      prune: true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m
+  sources:
+    - repoURL: https://github.com/joshdurbin/home-pi-infrastructure.git
+      targetRevision: master
+      path: apps/mcp/manifests

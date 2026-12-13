@@ -1,0 +1,50 @@
+# MCP server for VictoriaMetrics: instant and range queries, metric and label discovery,
+# alert and rule state, cardinality. Talks only to vmselect (the read path); it has no route to
+# vminsert, vmstorage or the admin APIs, which the egress NetworkPolicy enforces.
+#
+# Read-only by construction: every tool is a query. The upstream default already switches off
+# the debugging and export tools (export, flags, *_debug, test_rules); they stay off.
+#
+# Streamable HTTP natively (MCP_SERVER_MODE=http), so the ToolHive proxy forwards to it
+# directly. No credentials: vmselect has no auth inside the cluster.
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServer
+metadata:
+  name: victoriametrics
+  namespace: mcp
+spec:
+  # v1.22.0; tag plus the multi-arch index digest, so a re-pushed tag cannot change it
+  # (ADR 0005). arm64 confirmed.
+  image: ghcr.io/victoriametrics/mcp-victoriametrics:v1.22.0@sha256:d304060eaf2e104e6c90e6b68c71a0cac668b7c6aa9fedaa5b35023eaabbaa99
+  transport: streamable-http
+  mcpPort: 8080
+  proxyPort: 8080
+  # Stateless queries: any replica can serve any request, so no session affinity is needed.
+  sessionAffinity: None
+  env:
+    - name: MCP_SERVER_MODE
+      value: http
+    - name: MCP_LISTEN_ADDR
+      value: ":8080"
+    - name: VM_INSTANCE_ENTRYPOINT
+      value: http://vmselect-vmks-victoria-metrics-k8s-stack.monitoring.svc.cluster.local:8481
+    - name: VM_INSTANCE_TYPE
+      value: cluster
+    - name: MCP_LOG_FORMAT
+      value: json
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+  podTemplateSpec:
+    spec:
+      containers:
+        - name: mcp
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi

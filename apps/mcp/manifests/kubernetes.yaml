@@ -1,0 +1,125 @@
+# MCP server for the Kubernetes API: list and get resources, pod logs, events, node and pod
+# resource use. It also reads Argo CD's Applications (sync and health state), which stands in
+# for a separate Argo CD MCP server (that one needs a manually created Argo CD account token).
+#
+# Read-only, three ways. The one that counts is RBAC: the ServiceAccount below is bound to the
+# built-in `view` role (no Secrets, no writes, no pods/exec) plus the small read-only
+# ClusterRole in this file. The server is also started with read_only=true, the core toolset
+# only (no Helm, no config) and Secrets on its deny list; the server's own docs call those
+# last two best-effort guardrails, which is why RBAC is the real control.
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubernetes-mcp
+  namespace: mcp
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubernetes-mcp-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: kubernetes-mcp
+    namespace: mcp
+---
+# What `view` does not cover: cluster-scoped objects, node and pod metrics, and Argo CD.
+# get/list/watch only, no Secrets, nothing that is not already visible with `kubectl get`.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubernetes-mcp-read
+rules:
+  - apiGroups: [""]
+    resources: [nodes, persistentvolumes, namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+  # Application, ApplicationSet and AppProject: sync status, health, source revisions. The
+  # Applications hold no credentials (those live in Secrets, which this role does not read).
+  - apiGroups: [argoproj.io]
+    resources: [applications, applicationsets, appprojects]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubernetes-mcp-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubernetes-mcp-read
+subjects:
+  - kind: ServiceAccount
+    name: kubernetes-mcp
+    namespace: mcp
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubernetes-mcp-config
+  namespace: mcp
+data:
+  config.toml: |
+    # In the pod, the server uses the in-cluster ServiceAccount (above).
+    port = "8080"
+    cluster_provider_strategy = "in-cluster"
+    # Streamable HTTP behind the ToolHive proxy; no per-session tool-list notifications.
+    stateless = true
+    read_only = true
+    toolsets = ["core"]
+
+    # Best-effort: reject Secret requests even if RBAC were ever widened.
+    [[denied_resources]]
+    group = ""
+    version = "v1"
+    kind = "Secret"
+---
+apiVersion: toolhive.stacklok.dev/v1beta1
+kind: MCPServer
+metadata:
+  name: kubernetes
+  namespace: mcp
+spec:
+  # v0.2.0, tag plus the multi-arch index digest. arm64 confirmed.
+  image: ghcr.io/containers/kubernetes-mcp-server:v0.2.0@sha256:2435ffc744a763df4df29369b222ff4dac98a23ac10493ecf464b7ececd483e0
+  transport: streamable-http
+  mcpPort: 8080
+  proxyPort: 8080
+  sessionAffinity: None
+  serviceAccount: kubernetes-mcp
+  args:
+    - --config
+    - /etc/kubernetes-mcp-server/config.toml
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 96Mi
+  podTemplateSpec:
+    spec:
+      containers:
+        - name: mcp
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 192Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/kubernetes-mcp-server
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: kubernetes-mcp-config
