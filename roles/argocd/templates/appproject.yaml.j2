@@ -26,7 +26,6 @@ spec:
     - https://helm.openwebui.com/
     - https://kubernetes-sigs.github.io/headlamp/
     - https://maximhq.github.io/bifrost/helm-charts
-    - https://flagsmith.github.io/flagsmith-charts/
     # Public OCI Helm registries (no oci:// prefix, as Argo CD spells them): agentgateway and
     # the ToolHive operator (apps/agentgateway, apps/toolhive).
     - cr.agentgateway.dev/charts
@@ -64,8 +63,6 @@ spec:
     - namespace: unpoller
       server: https://kubernetes.default.svc
     - namespace: bifrost
-      server: https://kubernetes.default.svc
-    - namespace: flagsmith
       server: https://kubernetes.default.svc
     - namespace: ladder
       server: https://kubernetes.default.svc
