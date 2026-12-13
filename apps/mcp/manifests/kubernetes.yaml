@@ -116,6 +116,16 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: DoesNotExist
+        podAntiAffinity:
+          # Soft spread: prefer a different node from the other MCP server pods (label set by
+          # ToolHive on every proxy and server pod) so one node loss does not take them all.
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    toolhive: "true"
   podTemplateSpec:
     spec:
       affinity:
@@ -125,6 +135,16 @@ spec:
               - matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: DoesNotExist
+        podAntiAffinity:
+          # Soft spread: prefer a different node from the other MCP server pods (label set by
+          # ToolHive on every proxy and server pod) so one node loss does not take them all.
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    toolhive: "true"
       containers:
         - name: mcp
           resources:
