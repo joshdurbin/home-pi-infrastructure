@@ -51,8 +51,26 @@ spec:
       memory: 32Mi
     limits:
       memory: 96Mi
+  # Neither the proxy pod nor the server pod runs on the control-plane nodes (rpi-5-1/2/3):
+  # their k3s server already uses ~3 GiB of RAM.
+  resourceOverrides:
+    proxyDeployment:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
   podTemplateSpec:
     spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
       containers:
         - name: mcp
           resources:

@@ -33,7 +33,14 @@ spec:
       replicas: 2
       template:
         spec:
+          # Not on the control-plane nodes (rpi-5-1/2/3): their k3s server already uses ~3 GiB.
           affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: node-role.kubernetes.io/control-plane
+                        operator: DoesNotExist
             podAntiAffinity:
               requiredDuringSchedulingIgnoredDuringExecution:
                 - topologyKey: kubernetes.io/hostname
