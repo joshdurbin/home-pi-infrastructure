@@ -42,9 +42,19 @@ spec:
     spec:
       containers:
         - name: mcp
+          # At startup it builds its embedded documentation search index in memory; 128Mi was
+          # OOMKilled (exit 137) within seconds of the first start. The index is built into
+          # /tmp when it can, so that is a writable emptyDir (the root filesystem is read-only).
           resources:
             requests:
               cpu: 10m
-              memory: 32Mi
+              memory: 96Mi
             limits:
-              memory: 128Mi
+              memory: 384Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi

@@ -116,8 +116,10 @@ spec:
 # Only for the OpenSearch MCP server, which installs its pinned Python package from PyPI at
 # start (see opensearch.yaml). pypi.org and files.pythonhosted.org sit behind a CDN with no
 # stable addresses, so this is "public internet, HTTPS only, not the LAN or the tailnet".
-# Selected by the label ToolHive puts on the pods it creates for an MCPServer. TODO: remove
-# with the PyPI install, once an image is available.
+# Selected by `toolhive-name`, the one label ToolHive puts on both the proxy pod and the
+# MCP server pod (the server pod, opensearch-0, has no app.kubernetes.io/instance label, so
+# selecting on that left the pod that needs PyPI blocked). TODO: remove with the PyPI install,
+# once an image is available.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -126,7 +128,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/instance: opensearch
+      toolhive-name: opensearch
   policyTypes:
     - Egress
   egress:
