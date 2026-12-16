@@ -312,12 +312,13 @@ vmcluster:
       extraArgs:
         # Same as vmstorage: collapses the two vmagents' duplicate samples.
         dedup.minScrapeInterval: 30s
+      # OOMKilled repeatedly at 512Mi while serving vmalert's rule queries.
       resources:
         limits:
-          memory: 512Mi
+          memory: 1Gi
         requests:
           cpu: 10m
-          memory: 512Mi
+          memory: 768Mi
       # The query cache is disposable, so no PVC (the chart default is a 2Gi
       # one): a PVC would only make vmselect harder to move on a drain.
       storage:
