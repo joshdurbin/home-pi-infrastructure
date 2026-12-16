@@ -47,6 +47,10 @@ defaultDashboards:
     victoriametrics-vmalert:
       enabled: true
 grafana:
+  # Ahead of the chart, which ships an older Grafana: 13.3.3 fixes CVE-2026-107561, -88965
+  # and -111006. Drop this once the chart's own tag is 13.3.3 or later.
+  image:
+    tag: 13.3.3-distroless
   admin:
     existingSecret: vmks-credentials
     userKey: admin-user
