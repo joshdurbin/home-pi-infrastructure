@@ -11,8 +11,9 @@
 #   Secret (BIFROST_ENCRYPTION_KEY - never change it once set, or the stored
 #   provider keys become unreadable). Models are addressed as
 #   <provider>/<model>, e.g. anthropic/claude-sonnet-5-5.
-# - Auth: none in-app, like every other UI here - the Service is reachable only
-#   in-cluster or via the Tailscale ingress (apps/tailscale-operator).
+# - Auth: inference (/v1) needs none; the Service is reachable only in-cluster or via
+#   the Tailscale ingress (apps/tailscale-operator). The management API and UI are
+#   locked until an admin account exists, which takes the setup token.
 # - Metrics: /metrics on the http port, scraped by manifests/vmservicescrape.yaml.
 
 image:
@@ -56,6 +57,9 @@ bifrost:
     # keys - same stance as the rest of the cluster's UIs.
     enforceAuthOnInference: false
     logRetentionDays: 30
+    # Without this /metrics gets 403 (and 401 once an admin account exists).
+    whitelistedRoutes:
+      - /metrics
   # Providers declared in git (the chart renders them into config.json). Hosted providers' API keys are
   # not here: those are added in Bifrost's UI and kept in its database (sourceOfTruth is the default,
   # "split": this file and the database coexist).
@@ -93,3 +97,13 @@ resources:
   limits:
     cpu: "1"
     memory: 1Gi
+
+# Read by Bifrost to authorize creating the first admin account (the bifrost-setup
+# Secret, seeded by make deploy-secrets). Optional so the pod starts without it.
+env:
+  - name: BIFROST_SETUP_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: bifrost-setup
+        key: setup-token
+        optional: true

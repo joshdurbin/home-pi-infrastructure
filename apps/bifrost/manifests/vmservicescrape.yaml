@@ -1,7 +1,7 @@
 # Scrapes Bifrost's Prometheus endpoint (/metrics on the http port, served by
 # its telemetry plugin by default). Chart Service is "bifrost", port "http"
 # 8080, label app.kubernetes.io/name=bifrost (confirmed via `helm template`).
-# No auth on /metrics.
+# No auth on /metrics: it is in client.whitelistedRoutes (values.yaml).
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMServiceScrape
 metadata:

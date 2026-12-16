@@ -940,11 +940,13 @@ Helm chart (`https://maximhq.github.io/bifrost/helm-charts`, allowed in the AppP
   (`apps/postgres/manifests/bifrost-database.yaml`), for both the config store and the request-log store.
 - **Providers and keys**: added in the UI (stored encrypted in Postgres), not in git. Models are addressed as
   `<provider>/<model>`, e.g. `anthropic/claude-sonnet-5-5`.
-- **Auth**: none in-app (`enforceAuthOnInference: false`), like the other UIs here - the Service is only
-  reachable in-cluster or over Tailscale.
+- **Auth**: none for inference (`enforceAuthOnInference: false`); the Service is only reachable in-cluster or over
+  Tailscale. The management API and UI are locked until an admin account exists: open the UI, enter the setup token
+  (`kubectl -n bifrost get secret bifrost-setup -o jsonpath='{.data.setup-token}' | base64 -d`) and create one.
 - **Metrics**: `/metrics` on the `http` port (8080), scraped by `apps/bifrost/manifests/vmservicescrape.yaml`.
-- **Secrets** (seeded by `k8s_secrets` -> `make deploy-secrets`): `bifrost_db_password` and
-  `bifrost_encryption_key`. Both are currently aliases in `group_vars/all/main.yaml` of the old vaulted
+  It is in `client.whitelistedRoutes`, so it needs no login.
+- **Secrets** (seeded by `k8s_secrets` -> `make deploy-secrets`): `bifrost_db_password`,
+  `bifrost_setup_token` and `bifrost_encryption_key`. The password and encryption key are currently aliases in `group_vars/all/main.yaml` of the old vaulted
   `litellm_db_password` / `litellm_salt_key` (the encryption key is a 32-hex-char SHA-256 derivation); replace
   them with dedicated vault values if you like. **Never change the encryption key once providers are stored.**
 - **Egress NetworkPolicy**: DNS, 5432 to `postgres`, and 443 to anywhere outside the private ranges (provider
