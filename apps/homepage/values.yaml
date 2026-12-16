@@ -19,7 +19,7 @@ controllers:
       main:
         image:
           repository: ghcr.io/gethomepage/homepage
-          tag: v2.8.0
+          tag: v2.10.0
         envFrom:
           # HOMEPAGE_VAR_TAILNET_DOMAIN (substituted into services.yaml
           # below via Homepage's own {{HOMEPAGE_VAR_*}} syntax, confirmed
@@ -104,7 +104,7 @@ configMaps:
                 icon: mdi-infinity
             - Zot:
                 href: https://zot.{{ $d }}
-                description: In-cluster image registry (self-built images)
+                description: In-cluster pull-through image cache
                 icon: mdi-package-variant-closed
 
         - Monitoring:
