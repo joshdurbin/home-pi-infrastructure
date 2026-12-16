@@ -46,6 +46,31 @@ defaultDashboards:
       enabled: true
     victoriametrics-vmalert:
       enabled: true
+    # Off by default since chart 0.100.0, which also deletes them on upgrade. Kept: these have data here.
+    apiserver:
+      enabled: true
+    k8s-resources-cluster:
+      enabled: true
+    k8s-resources-namespace:
+      enabled: true
+    k8s-resources-node:
+      enabled: true
+    k8s-resources-nodes-overview:
+      enabled: true
+    k8s-resources-pod:
+      enabled: true
+    k8s-resources-workload:
+      enabled: true
+    k8s-resources-workloads-namespace:
+      enabled: true
+    node-cluster-rsrc-use:
+      enabled: true
+    node-rsrc-use:
+      enabled: true
+    nodes:
+      enabled: true
+    persistentvolumesusage:
+      enabled: true
 grafana:
   # Ahead of the chart, which ships an older Grafana: 13.3.3 fixes CVE-2026-107561, -88965
   # and -111006. Drop this once the chart's own tag is 13.3.3 or later.
