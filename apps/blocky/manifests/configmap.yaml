@@ -19,8 +19,8 @@ data:
       timeout: 2s
 
     bootstrapDns:
-      - tcp+udp:1.1.1.1
-      - tcp+udp:1.0.0.1
+      - tcp-tls:1.1.1.1:853
+      - tcp-tls:1.0.0.1:853
 
     blocking:
       denylists:
