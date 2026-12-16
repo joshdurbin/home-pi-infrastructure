@@ -31,12 +31,12 @@ spec:
     # Public OCI Helm charts (see apps/agentgateway/application.yaml for the repoURL form).
     - repoURL: ghcr.io/stacklok/toolhive
       chart: toolhive-operator-crds
-      targetRevision: 0.79.1
+      targetRevision: 0.80.0
       helm:
         releaseName: toolhive-operator-crds
     - repoURL: ghcr.io/stacklok/toolhive
       chart: toolhive-operator
-      targetRevision: 0.79.1
+      targetRevision: 0.80.0
       helm:
         releaseName: toolhive-operator
         valueFiles:
