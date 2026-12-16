@@ -1,4 +1,4 @@
-.PHONY: help install upgrade-os upgrade-k3s reconfigure-k3s deploy deploy-system deploy-k3s deploy-users deploy-secrets deploy-argocd deploy-dashboards deploy-registries deploy-tailscale tf-init tf-plan tf-apply tf-export-policy build-proxysql-operator destroy-cluster verify logs clean status syntax-check lint
+.PHONY: help install upgrade-os upgrade-k3s reconfigure-k3s deploy deploy-system deploy-k3s deploy-users deploy-secrets deploy-argocd deploy-dashboards deploy-registries deploy-tailscale tf-init tf-plan tf-apply tf-export-policy destroy-cluster verify logs clean status syntax-check lint
 
 INVENTORY := inventory.dist
 VAULT_PASS := --ask-vault-pass
@@ -28,7 +28,6 @@ help:
 	@echo "  make upgrade-k3s          Rolling k3s upgrade to k3s_version, one node at a time (etcd snapshot first)"
 	@echo "  make reconfigure-k3s      Apply group_vars/server/main.yaml to the servers (rolling restart; re-encrypt Secrets if newly enabled)"
 	@echo "  make deploy-registries    Point each node at the Zot pull-through cache (restarts k3s, one node at a time)"
-	@echo "  make build-proxysql-operator  Build the ProxySQL operator image and push it to the in-cluster Zot"
 	@echo ""
 	@echo "Destruction:"
 	@echo "  make destroy-cluster      WIPE k3s + Longhorn data on every node (asks to confirm)"
@@ -95,10 +94,6 @@ deploy-tailscale:
 deploy-dashboards:
 	@echo "Importing Grafana dashboards (needs Grafana up and the control host on the tailnet)..."
 	ansible-playbook dashboards.yml -i $(INVENTORY) $(VAULT_PASS)
-
-build-proxysql-operator:
-	@echo "Building the ProxySQL operator image and pushing it to Zot..."
-	./scripts/build-proxysql-operator.sh
 
 destroy-cluster:
 	ansible-playbook destroy.yml -i $(INVENTORY) $(VAULT_PASS)

@@ -20,7 +20,7 @@ Date: YYYY-MM-DD (approximate when reconstructed)
 | [0001](0001-ansible-bootstraps-argocd-owns-apps.md) | Ansible for machines, Argo CD (app-of-apps, one repo) for workloads | accepted |
 | [0002](0002-secrets-bridge-vault-to-cluster.md) | Secrets: Ansible Vault seeded into the cluster, never in `apps/` | accepted |
 | [0003](0003-longhorn-storage-on-two-pi5-nodes.md) | Longhorn replicas only on two Pi 5 storage nodes; PVCs are network-bound | accepted |
-| [0004](0004-postgres-cnpg-with-pgbouncer.md) | Postgres via CloudNativePG with PgBouncer poolers; ProxySQL rolled back | accepted |
+| [0004](0004-postgres-cnpg-with-pgbouncer.md) | Postgres via CloudNativePG with PgBouncer poolers | accepted |
 | [0005](0005-zot-pull-through-cache.md) | In-cluster Zot pull-through cache with fallback to upstream | accepted |
 | [0006](0006-telemetry-opt-out-and-egress-policies.md) | No telemetry; opt-outs in git plus egress NetworkPolicies | accepted |
 | [0007](0007-one-node-at-a-time-availability-model.md) | Availability model: survive exactly one node out | accepted |

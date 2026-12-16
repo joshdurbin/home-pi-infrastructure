@@ -1,13 +1,9 @@
-# In-cluster OCI registry (Zot, https://zotregistry.dev), doing two jobs:
-#
-# 1. A PULL-THROUGH CACHE for the registries this cluster pulls from (Docker Hub,
-#    ghcr.io, quay.io, registry.k8s.io, mirror.gcr.io, ecr-public). Each node's k3s
-#    is configured (roles/k3s_registries) to try Zot first and fall back to the
-#    real registry if Zot does not answer or does not have the image, so an image
-#    that moves between nodes is served from the LAN instead of the internet, and
-#    Docker Hub's anonymous pull limit is hit far less often.
-# 2. Home for images we have to build ourselves because upstream doesn't publish a
-#    pullable one - today the ProxySQL operator (localhost:30500/proxysql-operator).
+# In-cluster OCI registry (Zot, https://zotregistry.dev): a PULL-THROUGH CACHE for the registries
+# this cluster pulls from (Docker Hub, ghcr.io, quay.io, registry.k8s.io, mirror.gcr.io,
+# ecr-public). Each node's k3s is configured (roles/k3s_registries) to try Zot first and fall back to the
+# real registry if Zot does not answer or does not have the image, so an image
+# that moves between nodes is served from the LAN instead of the internet, and
+# Docker Hub's anonymous pull limit is hit far less often.
 #
 # How a cache miss works (sync extension, on demand): the node asks Zot for an image,
 # Zot does not have it and answers 404 at once (onDemandInBackground), the node
@@ -45,8 +41,7 @@ pvc:
   # with a few generations of upgrades; 40Gi leaves ~2.5x headroom on top of that.
   # The retention policy below drops cached tags that have been neither pulled nor
   # synced for 30 days (a tag is kept if EITHER is recent), so it does not grow
-  # without bound; repositories outside the mirror prefixes - the self-built
-  # proxysql-operator - are never touched by it. Longhorn keeps 2 replicas, so this is 80Gi raw.
+  # without bound; repositories outside the mirror prefixes are never touched by it. Longhorn keeps 2 replicas, so this is 80Gi raw.
   # NOTE: a StatefulSet's volumeClaimTemplate is immutable - see docs/REFERENCE.md,
   # "Local registry (Zot)", for resizing an existing volume.
   storage: 40Gi

@@ -14,7 +14,7 @@ For a design or review, report the required files and prerequisites and stop the
    namespace or CRD from a wave-2/3 app. A CR and its CRD must be in different Applications.
 2. `values.yaml`: pinned image tag (no `latest`), resource requests/limits sized for a Pi, readiness probe, no credentials inline.
 3. Availability (ADR 0007): if on a request path and stateless, 2 replicas + required hostname anti-affinity + PDB (`maxUnavailable: 1`).
-   No `nodeSelector` unless needed (`pi5=true` for heavy things; keep ProxySQL-like jemalloc apps off Pi 5).
+   No `nodeSelector` unless needed (`pi5=true` for heavy things; keep jemalloc builds made for 4K pages off Pi 5).
 4. Telemetry (ADR 0006): find and disable update checks/analytics in values; add to the table in `docs/REFERENCE.md#telemetry-and-phone-home`.
 5. `manifests/networkpolicy.yaml`: egress-only, allow DNS to kube-dns, only the namespaces/ports it needs (e.g. `postgres` pooler on 5432),
    no broad internet unless required. Add ingress allowances for Tailscale proxies if exposed.

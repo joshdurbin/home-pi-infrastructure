@@ -7,7 +7,7 @@ description: Review and update container images and Helm charts in this cluster,
 
 1. **Inventory.** Versions live in two places:
    - Chart: `targetRevision` in `apps/<app>/application.yaml` (and `apps/opensearch/cluster/application.yaml`, `apps/victoria-logs/application.yaml` hold two charts).
-   - Image: `tag:` in `apps/<app>/values.yaml` (or `manifests/*.yaml` for redis, proxysql, opensearch `version`).
+   - Image: `tag:` in `apps/<app>/values.yaml` (or `manifests/*.yaml` for redis, opensearch `version`).
    - Outside `apps/`: Argo CD chart in `roles/argocd/defaults/main.yaml`, k3s in `group_vars/k3s_cluster/k3s.yaml` (use skill `upgrade-k3s`).
    - Running state: `kubectl get pods -A -o jsonpath='{..image}' | tr ' ' '\n' | sort -u`.
 2. **Upstream.** Charts: `helm repo add/update` then `helm search repo <repo>/<chart>` (repo URLs are in each `application.yaml`).
@@ -26,8 +26,7 @@ description: Review and update container images and Helm charts in this cluster,
    - Inspect the workload, PVCs and external databases for each candidate. Check for schema migrations, rollback compatibility and data that must survive an upgrade. Open WebUI keeps Postgres data and files on a PVC. Zot stores locally built images alongside its pull-through cache. For each locally built artifact, verify a recovery or rebuild path.
    - Careful: operators and CRDs (CNPG, redis-operator, opensearch-operator, prometheus CRDs), OpenSearch minor (check cluster green first),
      Longhorn (needs k8s support; replaces CSI images), Temporal (schema), Argo CD (apply via `make deploy-argocd`).
-   - Special: Postgres image is pinned by digest (re-pull the tag, update the digest in `apps/postgres/cluster/cluster.yaml`); ProxySQL operator image is
-     built into Zot (`make build-proxysql-operator`) and must be rebuilt when its chart `targetRevision` moves.
+   - Special: Postgres image is pinned by digest (re-pull the tag, update the digest in `apps/postgres/cluster/cluster.yaml`).
 5. **Read release notes** for minor/major jumps (DNS, auth, schema, CRD changes).
 6. For an update review, report current and proposed versions, fixes, migration risks and the verification plan. Stop there. For requested edits, update the pins and inspect the rendered changes. When deploying, commit the version changes, push to master, refresh the affected Applications and check their sync and health status. Apply Ansible-managed chart upgrades through their Make targets.
 7. Re-check telemetry opt-outs for the upgraded services (ADR 0006): new versions add new phone-home calls.

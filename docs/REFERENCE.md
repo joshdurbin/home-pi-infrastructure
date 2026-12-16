@@ -76,7 +76,7 @@ home-pi-infrastructure/
 │   │                              # One directory per app: application.yaml, values.yaml, and
 │   │                              # (where needed) manifests/.
 │   ├── longhorn, victoria-metrics, victoria-logs (scaled to zero), opensearch, argocd-metrics
-│   ├── cloudnative-pg, proxysql-operator (ProxySQL, scaled to zero), zot, postgres, temporal
+│   ├── cloudnative-pg, zot, postgres, temporal
 │   ├── redis-operator, redis-operator-metrics, redis
 │   ├── blocky, searxng, homepage, whodb
 │   ├── bifrost, open-webui
@@ -272,7 +272,7 @@ Checked and found to have nothing to opt out of: agentgateway and the MCP server
 Bifrost (its "telemetry" plugin is the local Prometheus endpoint), Zot, CloudNativePG and PgBouncer, the Redis operator and caches,
 the descheduler, Vector, VictoriaMetrics/VictoriaLogs/vlagent/vmalert, kube-state-metrics and node-exporter, Blocky and SearXNG
 (which only make the requests they exist for), shairport-sync, and k3s's CoreDNS, metrics-server and local-path provisioner.
-The disabled ProxySQL config has not been audited; check it before bringing it back. OpenSearch Dashboards 3.8 has no
+OpenSearch Dashboards 3.8 has no
 telemetry or newsfeed settings at all (it rejects `telemetry.*` / `newsfeed.*` as unknown keys), so there is nothing to opt out of.
 
 **DNS backstop.** `apps/k3s-addons/manifests/coredns-telemetry-sinkhole.yaml` makes four names that exist only for telemetry or update
@@ -619,7 +619,7 @@ the poolers; there is no external exposure.
   Services are kept correct by the operator across a failover, so nothing in this repo tracks "which pod is
   primary" itself. `instances: 2` on each pooler, on different nodes with a PDB (PgBouncer holds no data of
   its own, so it can run anywhere). Native Prometheus metrics on port 9127 per pod, no separate
-  exporter needed (unlike ProxySQL, which was considered and dropped - see below).
+  exporter needed.
 - **Enforcing "apps talk to the pool, never the databases directly"**: at the network layer, not just
   convention. Two separate NetworkPolicies (`apps/postgres/manifests/networkpolicy.yaml`) - one locks the
   actual Postgres pods down to ingress only from the two poolers, the `cnpg-system` operator, and
@@ -634,25 +634,6 @@ the poolers; there is no external exposure.
   a Secret reference) and database ownership declaratively. They do **not** cover GRANT-level permissions on
   specific schemas/tables beyond ownership - that stays each application's own concern (init SQL,
   migrations), same as most Postgres operators.
-- **ProxySQL (scaled to zero)**: why it was rolled back is in [ADR 0004](adr/0004-postgres-cnpg-with-pgbouncer.md). Its
-  configuration is in `apps/postgres/manifests/proxysql*.yaml` and `apps/proxysql-operator/`, switched off by a
-  `directory.exclude` in `apps/postgres/application.yaml`.
-  - **To bring it back**: set `image.tag` in `apps/postgres/manifests/proxysql.yaml` to the fixed release; delete the
-    `directory` block from `apps/postgres/application.yaml`; point the apps' hosts at `postgres-proxy` (the
-    `postgres-pooler-rw`/`-ro` references in `apps/*/values.yaml`, `group_vars/all/cluster_secrets.yaml`); remove `pooler-*.yaml` once it is verified; `make deploy-secrets`.
-  - **Design, as built**: one `ProxySQLCluster` `postgres-proxy` (2 pods, no PVC) on port 5432 behind one Service;
-    read/write split per *user* (hostgroup 0 = `postgres-rw`, 1 = `postgres-ro`; only `whodb` defaults to 1; no query
-    rules); user passwords read from the existing `*-db-credentials` Secrets; backend TLS to CNPG's CA
-    (`useSSL` + `tls.backend.caSecretName: postgres-ca`); `pgsql-multiplexing: "false"` to match the old session mode.
-  - **Runs on the Pi 4Bs only**: the ProxySQL image aborts on the Pi 5 nodes with `jemalloc: Unsupported system page size`
-    (16K-page kernel, allocator built for 4K), hence the `pi5` DoesNotExist node affinity in `proxysql.yaml`.
-  - **Where the pieces are**: the operator (`apps/proxysql-operator/`) is scaled to zero too (`replicaCount: 0`; it only
-    has to run to clear the `ProxySQLConfig` finalizer when that config is pruned - set it back to 1 first if one
-    exists). Its image is built into Zot ([Local registry](#local-registry-zot)) because
-    upstream's is private (ProxySQL/proxysql-on-k8s#83). The `proxysql-auth` / `proxysql-monitor-credentials` Secrets
-    stay in `cluster_secrets.yaml`.
-  - **Measured cost, for reference**: PgBouncer is ~180Mi / ~50m across its four pods (31-53Mi each, idle); ProxySQL was
-    expected to be roughly 2-3x that in memory.
 - **No backups configured**: deliberate, for now. Durability comes only from Postgres streaming replication
   across the two instances - no point-in-time recovery, and losing both at once loses everything. Revisit with CloudNativePG's Barman Cloud plugin (`cnpg/plugin-barman-cloud`) if/when
   object storage exists in this cluster.
@@ -665,21 +646,20 @@ the poolers; there is no external exposure.
 Why a pull-through cache with upstream fallback: [ADR 0005](adr/0005-zot-pull-through-cache.md).
 
 [Zot](https://zotregistry.dev) (`apps/zot/`, namespace `zot`, sync-wave 0) caches Docker Hub, `ghcr.io`, `quay.io`,
-`registry.k8s.io`, `mirror.gcr.io` and `ecr-public.aws.com`, and holds self-built images (the ProxySQL operator,
-`localhost:30500/proxysql-operator`).
+`registry.k8s.io`, `mirror.gcr.io` and `ecr-public.aws.com`.
 
 **How a pull works.** k3s on each node tries Zot first. On a miss Zot answers `404` at once, the node pulls from the real
 registry, and Zot fetches the image in the background so the next pull is a hit. If Zot is down, nodes pull upstream.
 
 **What is cached, and what is not.** Image pulls made by containerd on the nodes. Not cached: pulls Trivy makes itself when it
-scans an image, and anything referenced as `localhost:30500/...` (the self-built images - those have no upstream to fall back to). Pin versions ([ADR 0005](adr/0005-zot-pull-through-cache.md)).
+scans an image. Pin versions ([ADR 0005](adr/0005-zot-pull-through-cache.md)).
 
 **Storage.** A 40Gi Longhorn volume (80Gi raw with Longhorn's two replicas), with dedupe and 6-hourly garbage collection.
 - *Sizing*: the 62 images running when this was set up are ~4.9GiB on disk (arm64), ~2.2GiB compressed. Zot's on-demand sync
   copies the **whole multi-arch index** of every image it caches (its `platforms` filter only applies to periodic sync, not on-demand),
   so roughly 3x that: ~7GiB for today's set, ~15GiB after a few generations of upgrades. 40Gi leaves ~2.5x headroom.
 - *Retention*: cached tags that have been neither pulled nor synced for 30 days are removed, only under the mirror prefixes
-  (`docker-hub/`, `ghcr/`, `quay/`, `k8s/`, `mirror-gcr/`, `ecr-public/`) - the self-built `proxysql-operator` is never touched. Watch the
+  (`docker-hub/`, `ghcr/`, `quay/`, `k8s/`, `mirror-gcr/`, `ecr-public/`) - other repositories are never touched. Watch the
   size with `zot_repo_storage_bytes` (metrics are scraped; see `apps/zot/manifests/vmpodscrape.yaml`).
 
 **Upstream rate limits.** Docker Hub counts manifest requests, and syncing a whole multi-arch index fetches one manifest per
@@ -709,20 +689,14 @@ Argo's sync fail on an existing install. Expand the live claim, then let Argo re
 kubectl -n zot patch pvc zot-pvc-zot-0 -p '{"spec":{"resources":{"requests":{"storage":"40Gi"}}}}'   # Longhorn expands it
 kubectl -n zot delete statefulset zot --cascade=orphan       # keeps the pod and the volume; Argo recreates the StatefulSet
 ```
-(While it only holds the self-built operator image you can instead delete the claim and re-run `make build-proxysql-operator`.)
+(It only holds cached images, so you can instead delete the claim and let it refill.)
 
-**Pushing a self-built image**: `make build-proxysql-operator` (`scripts/build-proxysql-operator.sh`). It clones the operator's release
-tag, cross-compiles the manager for linux/arm64, appends it as one layer onto upstream's distroless base with the same `/manager`
-entrypoint and nonroot user, and pushes through `kubectl port-forward svc/zot`. No Docker daemon; needs `git`, `go`, `kubectl` and
-`crane` (`brew install crane`). Re-run it when the operator chart's `targetRevision` moves.
-
-**No auth**: any pod can push to or pull from Zot. Fine for a homelab cache and self-built images; add Zot's htpasswd auth and an
+**No auth**: any pod can push to or pull from Zot. Fine for a homelab cache; add Zot's htpasswd auth and an
 imagePullSecret before storing anything sensitive. Its NetworkPolicy allows DNS and HTTPS to the internet (outside the cluster's
 private ranges) - the sync needs it.
 
 **Back out**: delete the `k3s_registries` play from `site.yml`, remove `/etc/rancher/k3s/registries.yaml` from the nodes and restart k3s
-on each (or leave Zot as is - without the file nothing uses it). To drop only the ProxySQL operator's image, remove the `image:` block from
-`apps/proxysql-operator/values.yaml` once upstream publishes a public one.
+on each (or leave Zot as is - without the file nothing uses it).
 
 ## Temporal
 

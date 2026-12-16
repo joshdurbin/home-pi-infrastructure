@@ -38,7 +38,7 @@ procedures are in [docs/OPERATIONS.md](docs/OPERATIONS.md). Decisions and their 
 - Prefer an operator where a suitable one exists ([ADR 0013](docs/adr/0013-prefer-operators.md)).
 - Respect `sync-wave` ordering; CRD providers and consumers go in separate Applications
   ([ADR 0008](docs/adr/0008-sync-waves-and-split-applications.md)).
-- Hardware facts that bite: ProxySQL (jemalloc) aborts on Pi 5 16K pages; Pi 4B/3B+ disks are too slow for etcd/storage.
+- Hardware facts that bite: jemalloc builds for 4K pages abort on Pi 5 (16K pages); Pi 4B/3B+ disks are too slow for etcd/storage.
 - Output style: short replies; label WARNING and TODO on their own lines.
 
 ## Common commands

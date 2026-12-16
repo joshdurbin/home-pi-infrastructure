@@ -20,7 +20,6 @@ reasons are in the [ADRs](adr/README.md). Run commands from a machine with the c
 | [Longhorn](#longhorn) | volumes and replicas | `longhorn` |
 | [Tailscale](#tailscale-operator) | tailnet Ingresses and proxies | `tailscale` |
 | [Trivy](#trivy-operator) | image and config scanning | `trivy-system` |
-| [ProxySQL](#proxysql-scaled-to-zero) | scaled to zero | `proxysql-system` |
 
 Also here: [Temporal](#temporal), [Argo CD](#argo-cd), [nodes and k3s](#nodes-and-k3s), [removing an app](#remove-an-application).
 
@@ -259,11 +258,6 @@ kubectl get vulnerabilityreport -n <namespace> -l trivy-operator.resource.name=<
 
 To rescan a workload, delete its report; the operator creates a new one:
 `kubectl -n <namespace> delete vulnerabilityreport <name>`.
-
-## ProxySQL (scaled to zero)
-
-To bring it back: [REFERENCE](REFERENCE.md#postgres-cloudnativepg), and the reason it was rolled back in
-[ADR 0004](adr/0004-postgres-cnpg-with-pgbouncer.md).
 
 ## Temporal
 

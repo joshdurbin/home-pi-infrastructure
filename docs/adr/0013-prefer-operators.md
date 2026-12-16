@@ -14,7 +14,7 @@ Operators are the default and are preferred wherever one is available. Where a s
 
 This applies to new services and to reviews of existing ones: an app on a plain chart with an available operator is a candidate to migrate.
 
-In use: VictoriaMetrics, OpenSearch, CloudNativePG (Postgres and PgBouncer), OT-Container-Kit Redis, Tailscale, Trivy and ProxySQL (scaled to zero). Longhorn manages its volumes through its own controllers and CRDs.
+In use: VictoriaMetrics, OpenSearch, CloudNativePG (Postgres and PgBouncer), OT-Container-Kit Redis, Tailscale and Trivy. Longhorn manages its volumes through its own controllers and CRDs.
 
 Other services, including Grafana, Vector, Temporal, Blocky and Zot, run from charts or manifests. No evaluation of operators for them is recorded.
 
